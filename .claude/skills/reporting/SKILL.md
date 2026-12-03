@@ -43,6 +43,12 @@ Ajustes (`ajustes` en `crear_pregunta`): `eje_x`, `desglose`, `series`,
   incompleto (compruébalo con la fecha máxima), exclúyelo en el SQL y dilo en la
   descripción. Si no, la variación engaña.
 - No inventes objetivos para `progreso`: pídeselos a la persona.
+- **Rankings largos:** con muchas categorías, Metabase junta las que no caben en una
+  barra "Other" que **suma** sus valores (con porcentajes o medias da cifras
+  imposibles, p. ej. 526 %). En `barras`/`barras_horizontales` usa como mucho unas 15
+  categorías: limita en el SQL a las N peores o mejores (`ORDER BY ... LIMIT 10`) y
+  dilo en el título ("Las 10 asignaturas con menor rendimiento"); el detalle completo
+  va en una `tabla`.
 
 ## Diseñar el dashboard
 
@@ -78,7 +84,10 @@ rápido: todas las preguntas a media anchura, sin secciones.
 ## Plantillas
 
 Adáptalas a las vistas que existan; si falta una vista, créala antes (o quita esa
-pieza y dilo). Nombres de pregunta en lenguaje de negocio.
+pieza y dilo). Nombres de pregunta en lenguaje de negocio. Son plantillas de ventas:
+con datos de otro dominio (notas, consumos, incidencias…) no las fuerces; aplica la
+misma estructura (cabecera, fila de KPI, secciones y la guía de elección de gráfico)
+con las métricas propias de esos datos.
 
 **Resumen de ventas** (sobre `v_ventas_mensuales`, `v_ventas_por_categoria` y, si
 existe, una vista por canal):

@@ -121,6 +121,7 @@ uv sync --extra dev
 
 # 4. Datos sintéticos (semilla fija)
 uv run python datos/generar_datos.py
+uv run python datos/generar_otros_dominios.py   # datos de otros dominios
 
 # 5. Metabase: cuenta de administración y conexión a PostgreSQL con el rol lector
 uv run python scripts/configurar_metabase.py
@@ -226,6 +227,41 @@ Permisos: las herramientas de lectura y planificación están permitidas;
 `aplicar_plan` y las de BI piden permiso la primera vez (puedes permitirlas para la
 sesión); `aplicar_plan_destructivo` **pide aprobación siempre**.
 
+## Interfaz web
+
+Para usar el agente sin terminal: un chat en el navegador con las conversaciones
+guardadas a la izquierda y los ficheros de datos a la derecha. Con `docker compose`
+levantado y el token definido (paso 1 anterior):
+
+```bash
+uv run python -m interfaz
+# abre http://127.0.0.1:8000
+```
+
+- **Es otro cliente del mismo agente.** Cada mensaje lanza `claude -p` en la raíz del
+  proyecto (mismo `CLAUDE.md`, skills y servidor MCP por HTTP) con la configuración B de
+  la evaluación: todas las herramientas de `dataops` permitidas salvo
+  `aplicar_plan_destructivo`. La conversación sigue con `--resume` y usa la suscripción
+  de Claude Code.
+- **Lo destructivo lo aprueba la persona en la interfaz**, con los botones *Aprobar y
+  aplicar* / *Denegar*; la aprobación queda en la auditoría.
+- **Ficheros:** el panel derecho lista los CSV/JSON de `datos/`; pulsar uno lo usa en el
+  próximo mensaje. Con el botón + se suben ficheros del equipo a `datos/subidos/`
+  (máx. 200 MB, sin sobrescribir). El agente no puede escribir en `datos/`.
+- **Conversaciones:** se guardan en `conversaciones/` y se pueden reabrir, continuar o
+  eliminar desde el panel izquierdo.
+- **Solo local:** escucha en `127.0.0.1` y rechaza peticiones de otras webs.
+
+El frontend es React sin paso de compilación: el navegador ejecuta tal cual los módulos
+de `interfaz/web/js/`. Las librerías de terceros (React, marked y DOMPurify) están
+empaquetadas en `interfaz/web/vendor/librerias.min.js`. Detalle en
+`interfaz/web/README.md`.
+
+**Datos de diez dominios.** Además de las ventas (`datos/generar_datos.py`),
+`datos/generar_otros_dominios.py` genera académico, energía, recursos humanos,
+incidencias de soporte, logística, hotel, biblioteca, calidad del aire y marketing,
+cada uno en su carpeta de `datos/` con un `manifiesto.json` de cifras de control.
+
 ## Evaluación
 
 Banco de 22 tareas con resultado conocido y comparación **A** (Claude Code con SQL
@@ -272,6 +308,8 @@ validez y detalle en [eval/README.md](eval/README.md).
 │   ├── metabase.py               # integración con la API de Metabase
 │   └── sql/roles.sql · sql/proyecto.sql
 ├── datos/generar_datos.py        # datos sintéticos + variante estropeada
+├── datos/generar_otros_dominios.py  # datos de otros dominios
+├── interfaz/                     # interfaz web: servidor.py (backend) y web/ (React)
 ├── scripts/configurar_metabase.py
 ├── eval/                         # tareas YAML, comparador, lanzador A/B
 ├── tests/                        # pytest (unitarios + integración)

@@ -15,6 +15,18 @@ build/
 # Datos generados y resultados de ejecuciones
 datos/demo/
 datos/estropeado/
+datos/academico/
+datos/energia/
+datos/rrhh/
+datos/incidencias/
+datos/logistica/
+datos/hotel/
+datos/biblioteca/
+datos/calidad_aire/
+datos/marketing/
+# Ficheros adjuntados y conversaciones guardadas desde la interfaz web
+datos/subidos/
+conversaciones/
 auditoria/*.jsonl
 eval/resultados/
 
@@ -24,3 +36,6 @@ eval/resultados/
 # Editor y sistema
 .vscode/
 .DS_Store
+
+# Dependencias de la interfaz (solo para recompilar app.js)
+interfaz/web/node_modules

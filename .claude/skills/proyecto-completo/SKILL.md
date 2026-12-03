@@ -54,11 +54,15 @@ Presenta la propuesta, breve y completa:
 1. **Tablas**: nombre, fichero de origen, clave primaria y reparaciones previstas.
 2. **Relaciones**: hija.columna → padre.columna, marcando las que tienen nombres
    distintos (necesitarán confirmación con evidencia en la construcción).
-3. **Reglas de negocio** que hay que decidir: qué estados cuentan como venta, moneda,
-   fecha de corte, cálculo del importe (convención de CLAUDE.md por defecto).
+3. **Reglas de negocio** que hay que decidir según el dominio de los datos: qué
+   registros cuentan (p. ej., qué estados son una venta o un aprobado), unidades o
+   moneda, fecha de corte y cálculo de las métricas (en ventas, el importe sigue la
+   convención de CLAUDE.md).
 4. **Vistas**: cada `v_*` con su grano (una fila por…) y la pregunta que responde;
    incluye los análisis de `analitica-avanzada` que aporten al objetivo.
-5. **Dashboards**: plantilla de `reporting` en la que se basan y sus secciones.
+5. **Dashboards**: secciones y gráficos; si los datos son de ventas, la plantilla de
+   `reporting` en la que se basan. Con otros dominios, un diseño propio con las mismas
+   reglas, sin forzar métricas de ventas.
 
 Termina con: **"¿Apruebas este diseño o quieres cambiar algo?"** y **detente**. No
 aplicas ningún plan hasta que la persona lo apruebe en esta conversación. Si pide
