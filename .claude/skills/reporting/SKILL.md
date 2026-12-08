@@ -1,6 +1,6 @@
 ---
 name: reporting
-description: Crea preguntas y dashboards en la herramienta de BI (Metabase) sobre vistas analíticas del proyecto - KPI, secciones, gráficos con formato y plantillas de dashboard (resumen de ventas, clientes, producto). Úsala cuando la persona pida un dashboard, un gráfico, un informe visual o publicar métricas.
+description: Crea, modifica y borra preguntas y dashboards en la herramienta de BI (Metabase) sobre vistas analíticas del proyecto - KPI, secciones, gráficos con formato y plantillas de dashboard (resumen de ventas, clientes, producto). Úsala cuando la persona pida un dashboard, un gráfico, un informe visual, publicar métricas o cambiar o borrar un dashboard existente.
 ---
 
 # Reporting: preguntas y dashboards
@@ -34,7 +34,19 @@ description: Crea preguntas y dashboards en la herramienta de BI (Metabase) sobr
 | Detalle o ranking con varias columnas | `tabla` | `formatos` |
 
 Ajustes (`ajustes` en `crear_pregunta`): `eje_x`, `desglose`, `series`,
-`titulo_x`, `titulo_y`, `apilado`, `mostrar_valores`, `formatos` y `objetivo`.
+`titulo_x`, `titulo_y`, `apilado`, `mostrar_valores`, `formatos`, `objetivo` y `titulos`.
+- **Nombres funcionales, nunca técnicos.** Quien mira el dashboard no debe ver
+  nombres de columna ni valores con guiones bajos:
+  - `titulos`: da en cada pregunta el nombre funcional, con tildes, de **todas** las
+    columnas que se ven (eje, series, desglose y, en una `tabla`, todas sus
+    columnas): `{"ingreso_eur": "Ingresos (€)", "ocupacion_pct": "Ocupación",
+    "adr_eur": "Precio medio por noche"}`. Lo que no indiques sale sin guiones bajos
+    pero sin tildes («Ocupacion (%)»).
+  - Valores de categoría con guiones bajos o en minúscula (`agencia_online`,
+    `doble`): conviértelos en el SQL de la pregunta, sin cambiar la vista:
+    `initcap(replace(canal, '_', ' ')) AS canal` → «Agencia Online», «Doble».
+  - Títulos de ejes (`titulo_x`, `titulo_y`) y nombres de preguntas, también
+    funcionales.
 - `formatos`: `{columna: moneda | porcentaje | entero | decimal}`. Usa `moneda` (euros)
   **solo si la moneda está confirmada** en la documentación o por la persona; si no,
   `decimal` y la palabra "Importe" en el título. `porcentaje` añade " %" y espera
@@ -125,10 +137,23 @@ sacada de `consultar_solo_lectura`, no del gráfico.
 
 - Cambio de lógica de negocio → modifica la **vista** (skill `transformacion`); el
   dashboard se actualiza solo.
-- Cambio de presentación o contenido nuevo → crea las preguntas que cambian y un
-  dashboard nuevo con todos los elementos (las preguntas que no cambian se reutilizan
-  por su id). Dile a la persona que el dashboard anterior sigue en Metabase y puede
-  archivarlo desde allí.
+- Cambiar un gráfico (consulta, tipo de gráfico, ajustes o nombre) →
+  `modificar_pregunta(pregunta_id, ...)` solo con lo que cambia. Si cambias la
+  visualización o los ajustes, pasa todos los ajustes que quieras conservar. Todos los
+  dashboards que usan esa pregunta se actualizan solos.
+- Cambiar un dashboard existente (nombre, descripción, añadir, quitar o reordenar
+  elementos) → no crees uno nuevo:
+  1. `ver_dashboards()` para localizarlo (si la persona no da el nombre exacto,
+     enséñale la lista y pregunta) y `ver_dashboards(dashboard_id)` para leer sus
+     `elementos` actuales.
+  2. Explica el cambio y, si no lo ha pedido de forma explícita, pide conformidad.
+  3. Crea antes las preguntas nuevas con `crear_pregunta`.
+  4. `modificar_dashboard(dashboard_id, elementos=[...])` con la lista **completa** ya
+     cambiada: lo que no esté en la lista desaparece del dashboard. La URL no cambia.
+- Borrar un dashboard → `planificar_borrado_dashboard(dashboard_id)`, enseña el plan
+  (nombre, nº de preguntas; las preguntas se conservan) y aplícalo solo con
+  `aplicar_plan_destructivo(plan_id, motivo)` cuando la persona lo apruebe de forma
+  expresa. Es definitivo: no pasa por la papelera de Metabase.
 
 ## Límites
 

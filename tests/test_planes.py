@@ -106,3 +106,47 @@ def test_descartar_plan(almacen: AlmacenPlanes) -> None:
     assert almacen.obtener(plan.id) is plan
     with pytest.raises(ErrorPlan, match="No existe"):
         almacen.obtener("plan_inexistente")
+
+
+# ------------------------------------------------- borrado de un dashboard (plan de BI)
+class _BIFalso:
+    def __init__(self) -> None:
+        self.borrados: list[int] = []
+
+    def borrar_dashboard(self, dashboard_id: int) -> None:
+        self.borrados.append(dashboard_id)
+
+
+_DASHBOARD = {"id": 7, "nombre": "Ventas", "url": "http://mb/dashboard/7",
+              "elementos": [{"seccion": "Resumen"}, {"pregunta_id": 1}, {"pregunta_id": 2}]}
+
+
+def test_plan_borrado_dashboard_es_destructivo() -> None:
+    from dataops_agent.planes import plan_borrado_dashboard
+
+    datos = plan_borrado_dashboard(_DASHBOARD).como_dict()
+    assert datos["destructivo"] is True and datos["tipo"] == "borrado_dashboard"
+    assert datos["sql"] == ""  # no es SQL: lo describen los pasos
+    assert "Ventas" in datos["pasos"][0]
+    assert datos["impacto"]["preguntas_en_el_dashboard"] == 2
+    assert "aplicar_plan_destructivo" in datos["siguiente_paso"]
+
+
+def test_borrado_dashboard_solo_con_aprobacion(almacen: AlmacenPlanes) -> None:
+    pytest.importorskip("psycopg")
+    from dataops_agent.aplicador import Aplicador, RequiereConfirmacion
+    from dataops_agent.config import Config
+    from dataops_agent.planes import plan_borrado_dashboard
+
+    bi = _BIFalso()
+    # Un plan de BI no usa PostgreSQL: no hacen falta conexión ni validador.
+    aplicador = Aplicador(Config(), None, None, almacen, bi)  # type: ignore[arg-type]
+    plan = almacen.guardar(plan_borrado_dashboard(_DASHBOARD))
+    with pytest.raises(RequiereConfirmacion):
+        aplicador.aplicar(plan.id, permitir_destructivo=False)
+    assert bi.borrados == []
+    resultado = aplicador.aplicar(plan.id, permitir_destructivo=True)
+    assert resultado["estado"] == "aplicado" and bi.borrados == [7]
+    assert almacen.obtener(plan.id).estado is EstadoPlan.APLICADO
+    with pytest.raises(ErrorPlan):  # un plan solo se aplica una vez
+        aplicador.aplicar(plan.id, permitir_destructivo=True)

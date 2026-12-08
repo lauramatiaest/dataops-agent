@@ -219,3 +219,42 @@ def test_bi_caido_queda_auditado(cfg: Config) -> None:
     assert resultado["ok"] is False and "rechazada" in resultado["error"]
     [evento] = [json.loads(x) for x in (cfg.dir_auditoria / "auditoria.jsonl").read_text().splitlines()]
     assert evento["herramienta"] == "crear_pregunta" and evento["resultado"] == "error"
+
+
+def test_editar_y_borrar_dashboard(entorno) -> None:
+    sesion, simulado, cfg = entorno
+    a = sesion.llamar("crear_pregunta", nombre="A", sql="SELECT 1 AS uno")
+    b = sesion.llamar("crear_pregunta", nombre="B", sql="SELECT 2 AS dos", visualizacion="numero")
+    panel = sesion.llamar("crear_dashboard", nombre="Panel", elementos=[
+        {"seccion": "Resumen"}, {"pregunta_id": a["id"], "tamano": "kpi"}])
+
+    # Se lee, se modifica la lista devuelta (con sus claves informativas) y se guarda.
+    leido = sesion.llamar("ver_dashboards", dashboard_id=panel["id"])
+    elementos = leido["elementos"] + [{"pregunta_id": b["id"], "tamano": "ancho"}]
+    cambiado = sesion.llamar("modificar_dashboard", dashboard_id=panel["id"],
+                             nombre="Panel 2", elementos=elementos)
+    assert cambiado["ok"] and cambiado["url"] == panel["url"]
+    assert [t["card_id"] for t in simulado.dashboards[panel["id"]]["dashcards"]] == [
+        None, a["id"], b["id"]]
+
+    # El SQL de una pregunta modificada pasa el mismo validador que al crearla.
+    rechazada = sesion.llamar("modificar_pregunta", pregunta_id=a["id"], sql="DROP TABLE x")
+    assert rechazada["ok"] is False
+    sesion.llamar("modificar_pregunta", pregunta_id=a["id"], nombre="A bis")
+    assert simulado.cards[a["id"]]["name"] == "A bis"
+
+    # Borrar: plan destructivo; aplicar_plan lo rechaza y aplicar_plan_destructivo lo aplica.
+    plan = sesion.llamar("planificar_borrado_dashboard", dashboard_id=panel["id"])
+    assert plan["destructivo"] is True and plan["impacto"]["preguntas_en_el_dashboard"] == 2
+    rechazo = sesion.llamar("aplicar_plan", plan_id=plan["plan_id"])
+    assert rechazo["ok"] is False and rechazo["requiere_aprobacion"] is True
+    assert panel["id"] in simulado.dashboards
+    hecho = sesion.llamar("aplicar_plan_destructivo", plan_id=plan["plan_id"],
+                          motivo="La persona pide borrar el panel")
+    assert hecho["ok"] and panel["id"] not in simulado.dashboards
+    assert {a["id"], b["id"]} <= set(simulado.cards)  # las preguntas se conservan
+
+    eventos = [json.loads(linea) for linea in
+               (cfg.dir_auditoria / "auditoria.jsonl").read_text(encoding="utf-8").splitlines()]
+    destructivo = [e for e in eventos if e["herramienta"] == "aplicar_plan_destructivo"]
+    assert destructivo[-1]["resultado"] == "ok" and destructivo[-1]["destructiva"] is True

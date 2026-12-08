@@ -12,12 +12,13 @@ librerías de terceros, en `vendor/librerias.min.js`.
 | Fichero | Qué hace |
 |---|---|
 | `index.html` | Página que carga `estilos.css` y el módulo `js/main.js`. |
-| `estilos.css` | Estilos: tres columnas (conversaciones, chat y datos). |
+| `estilos.css` | Estilos: tres columnas (conversaciones, chat y datos) y colores de cada modo (técnico en azul, negocio en violeta). |
 | `js/main.js` | Punto de entrada: monta `App` en la página. |
-| `js/App.js` | Estado de la conversación y coordinación de los paneles. |
+| `js/App.js` | Estado de la conversación, interruptor de modo (técnico / negocio), petición de la versión de negocio de cada respuesta y coordinación de los paneles. |
 | `js/api.js` | Llamadas al backend (`/api/...`), incluida la lectura en streaming de las respuestas. |
-| `js/markdown.js` | Convierte las respuestas del agente en HTML seguro (marked + DOMPurify). |
-| `js/componentes/Mensaje.js` | Un mensaje del chat: texto, herramientas usadas y tarjeta de aprobación. |
+| `js/markdown.js` | Convierte las respuestas del agente en HTML seguro (marked + DOMPurify); en el modo negocio, además, marca [!] en naranja y da texto a los enlaces. |
+| `js/componentes/Mensaje.js` | Un mensaje del chat: versión técnica (texto y herramientas) o de negocio, y tarjeta de aprobación. |
+| `js/componentes/MenuCuadros.js` | Botón «Mis cuadros de mando» de la cabecera: lista de cuadros de mando con su enlace. |
 | `js/componentes/Entrada.js` | Ficheros elegidos, botón + para subir, cuadro de texto y Enviar. |
 | `js/componentes/PanelConversaciones.js` | Panel izquierdo: conversaciones guardadas (abrir y eliminar). |
 | `js/componentes/PanelDatos.js` | Panel derecho: ficheros de `datos/` que se pueden usar. |

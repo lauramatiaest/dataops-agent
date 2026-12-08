@@ -19,6 +19,15 @@ La interfaz es **otro cliente del mismo agente**, no un agente nuevo:
   (acción de la persona). El agente sigue sin poder escribir en ``datos/`` y el
   contenedor MCP lo ve en solo lectura. No se sobrescribe un fichero existente (una
   entrega es evidencia) y se aplica el mismo límite de tamaño que el servidor MCP.
+* **Dos modos de uso** (interruptor de la cabecera) sobre **la misma respuesta**. El
+  agente trabaja siempre igual (modo técnico: fases, nombres técnicos, herramientas a
+  la vista). Al terminar cada respuesta, en la misma petición, el backend obtiene su
+  versión para el modo *negocio* (usuarios sin conocimientos técnicos) con una segunda
+  llamada de Claude Code sin herramientas ni proyecto: breve, sin fases ni nombres
+  técnicos y solo con las comprobaciones que fallan. Sus cifras se comprueban contra
+  el texto técnico; si no cuadran, no se usa. Las dos versiones se guardan juntas en
+  la conversación, así que el interruptor cambia entre ellas al momento, también en
+  las conversaciones guardadas.
 * **Conversaciones:** se guardan en ``conversaciones/`` (un JSON por conversación,
   ignorado en Git); el panel izquierdo permite reabrirlas, continuarlas (la interfaz
   retoma la sesión de Claude Code con ``--resume``) y eliminarlas.
@@ -61,9 +70,10 @@ RAIZ = Path(__file__).resolve().parent.parent
 DIR_WEB = Path(__file__).resolve().parent / "web"
 PREFIJO = "mcp__dataops__"
 DESTRUCTIVA = f"{PREFIJO}aplicar_plan_destructivo"
-# Mismas herramientas que la configuración B de la evaluación (eval/run_eval.py,
-# HERRAMIENTAS_B; un test comprueba que no se desincronizan). Una a una, sin comodín,
-# para que aplicar_plan_destructivo no quede permitida nunca por línea de comandos.
+# Las herramientas de la configuración B de la evaluación (eval/run_eval.py,
+# HERRAMIENTAS_B; un test comprueba que no se desincronizan) más las de edición de
+# dashboards, añadidas después de la evaluación. Una a una, sin comodín, para que
+# aplicar_plan_destructivo no quede permitida nunca por línea de comandos.
 HERRAMIENTAS = [
     f"{PREFIJO}{nombre}"
     for nombre in (
@@ -73,6 +83,9 @@ HERRAMIENTAS = [
         "planificar_vista", "planificar_borrado", "planificar_carga_transformada",
         "descartar_plan", "aplicar_plan", "estado_bi",
         "sincronizar_bi", "crear_pregunta", "crear_dashboard",
+        # Edición de dashboards (posteriores a la evaluación A/B):
+        "ver_dashboards", "modificar_dashboard", "modificar_pregunta",
+        "planificar_borrado_dashboard",
     )
 ]
 AVISO_INTERFAZ = (
@@ -83,6 +96,46 @@ AVISO_INTERFAZ = (
     "denegarlo. En ese caso no lo reintentes ni busques otra vía: explica qué se "
     "aplicaría y espera su decisión."
 )
+# Instrucciones de la reescritura para el modo negocio (segunda llamada, sin
+# herramientas). El agente no las recibe: él escribe siempre la versión técnica.
+REGLAS_NEGOCIO = """
+Reescribes para un usuario de negocio las respuestas de un agente de datos. El usuario
+no conoce bases de datos ni SQL. Recibes la petición del usuario (solo como contexto)
+y la respuesta técnica del agente. Devuelve SOLO la respuesta reescrita, en español y
+en Markdown sencillo, sin preámbulos ni comentarios sobre la reescritura.
+
+Reglas:
+1. Fidelidad: no añadas información, cifras, conclusiones ni promesas que no estén en
+   la respuesta técnica. Copia cada cifra EXACTAMENTE como aparece (mismo formato, sin
+   redondear ni calcular cifras nuevas). Puedes omitir cifras que no sean necesarias.
+2. No enseñes las fases ni el proceso: nada de «Fase 1/5», «Configuración»,
+   «Descubrimiento», «Construcción», herramientas usadas ni resúmenes de lo revisado.
+3. Si la respuesta técnica propone un diseño de cuadro de mando, empieza con «Te
+   propongo este diseño para el cuadro de mando:» y da en 3-6 viñetas lo que mostrará
+   y con qué datos (incluye en una frase lo relevante para decidir, como qué registros
+   no cuentan). Termina preguntando si lo aprueba. Si no hay propuesta, no la inventes.
+4. Si la respuesta técnica pregunta algo al usuario, mantén la pregunta, en términos de
+   negocio (qué incluir, qué periodo, qué comparar), nunca técnicos.
+5. Breve y en lenguaje sencillo, sin tablas largas ni bloques de código.
+6. Nunca uses nombres técnicos: ni nombres de tablas, columnas, vistas, preguntas o
+   ficheros, ni identificadores de planes, ni SQL, tipos de datos, claves, «esquema»,
+   «dashboard», PostgreSQL, Metabase, MCP, herramientas o skills. Usa nombres
+   funcionales: «los pedidos», «el cuadro de mando», «el gráfico de ventas por mes».
+7. Comprobaciones: no enumeres las que han ido bien. Si todas están bien, dilo en una
+   frase («He comprobado los datos y todo cuadra»). Por cada una que falle o tenga una
+   advertencia, escribe una línea que empiece por [!] y explique en palabras sencillas
+   qué pasa y qué propone el agente.
+8. Enlaces: conserva las direcciones de la respuesta técnica, pero nunca a la vista ni
+   dentro de una frase. En el texto, nombra el cuadro de mando o el gráfico por su
+   nombre funcional, sin enlace. Pon los enlaces al final, cada uno en su propia línea,
+   como enlace de Markdown con texto descriptivo: [Abrir el cuadro de mando](url) o
+   [Ver el gráfico](url).
+9. Si se indica que hay que confirmar un borrado, explica en una frase qué se perdería,
+   sin detalles técnicos; la interfaz muestra después los botones para confirmarlo.
+"""
+TAMANO_MAXIMO_REESCRITURA = 60_000  # caracteres de la respuesta técnica
+TIEMPO_MAXIMO_REESCRITURA_S = 180
+CIFRA = re.compile(r"\d+(?:[.,]\d+)*")
 NOMBRE_VALIDO = re.compile(r"^[\w\-. ]{1,100}\.(csv|json)$", re.IGNORECASE)
 TAMANO_MAXIMO = 200 * 1024 * 1024  # el mismo límite que el servidor MCP (ficheros.py)
 TIEMPO_MAXIMO_S = 15 * 60
@@ -102,6 +155,9 @@ class Ajustes:
             raiz / ".env", "DATAOPS_MCP_TOKEN")
         self.claude = os.environ.get("DATAOPS_CLAUDE_BIN") or shutil.which("claude")
         self.puerto = int(os.environ.get("DATAOPS_INTERFAZ_PUERTO", "8000"))
+        # Modelo de la reescritura para el modo negocio (alias de Claude Code).
+        # Por defecto el más rápido (haiku): la reescritura alarga cada respuesta.
+        self.modelo_reescritura = os.environ.get("DATAOPS_MODELO_NEGOCIO", "haiku")
 
     def comprobar(self) -> None:
         if not self.token:
@@ -207,9 +263,16 @@ def traducir(evento: Any) -> list[dict[str, Any]]:
 
 
 def ejecutar_agente(
-    ajustes: Ajustes, ruta_mcp: Path, texto: str, sesion: str | None
+    ajustes: Ajustes, ruta_mcp: Path, texto: str, sesion: str | None,
+    peticion: str = "", ruta_mcp_vacia: Path | None = None,
 ) -> Iterator[bytes]:
-    """Lanza ``claude -p`` y emite los eventos de la interfaz (NDJSON) según llegan."""
+    """Lanza ``claude -p`` y emite los eventos de la interfaz (NDJSON) según llegan.
+
+    Al terminar el agente, si se indica ``ruta_mcp_vacia``, emite también la versión
+    de negocio de su respuesta (evento ``negocio``) antes de cerrar el flujo: así la
+    respuesta llega completa, con sus dos versiones, y se guarda una sola vez.
+    ``peticion`` es lo que pidió la persona (contexto para la reescritura).
+    """
     entorno = {k: v for k, v in os.environ.items()
                if k not in ("ANTHROPIC_API_KEY", "DATAOPS_MCP_TOKEN")}
     proceso = subprocess.Popen(
@@ -219,6 +282,8 @@ def ejecutar_agente(
         text=True, encoding="utf-8", errors="replace",
     )
     inicio, terminado = time.monotonic(), False
+    textos: list[str] = []  # partes de texto de la respuesta, para la versión de negocio
+    con_aprobacion = False
     try:
         assert proceso.stdin and proceso.stdout
         proceso.stdin.write(texto)
@@ -233,8 +298,17 @@ def ejecutar_agente(
                 continue
             for salida in traducir(evento):
                 terminado |= salida["tipo"] == "fin"
+                if salida["tipo"] == "texto":
+                    textos.append(salida["texto"])
+                elif salida["tipo"] == "fin":
+                    con_aprobacion = bool(salida["aprobaciones"])
                 yield _ndjson(salida)
         proceso.wait(timeout=30)
+        tecnico = "\n\n".join(textos).strip()
+        if terminado and tecnico and ruta_mcp_vacia is not None:
+            version = reescribir_negocio(ajustes, ruta_mcp_vacia, peticion, tecnico,
+                                         con_aprobacion)
+            yield _ndjson({"tipo": "negocio", **version})
         if not terminado:
             error = (proceso.stderr.read() if proceso.stderr else "")[-1500:]
             yield _ndjson({"tipo": "error",
@@ -249,9 +323,97 @@ def _ndjson(datos: dict[str, Any]) -> bytes:
     return (json.dumps(datos, ensure_ascii=False) + "\n").encode("utf-8")
 
 
+# ------------------------------------------------- reescritura para el modo negocio
+def cifras(texto: str) -> set[str]:
+    """Cifras de un texto tal como están escritas (``680.879,01``, ``51,95``, ``23``)."""
+    return set(CIFRA.findall(texto))
+
+
+def cifras_nuevas(tecnico: str, negocio: str) -> set[str]:
+    """Cifras de la reescritura que no aparecen en la respuesta técnica."""
+    return cifras(negocio) - cifras(tecnico)
+
+
+def comando_reescritura(ajustes: Ajustes, ruta_mcp_vacia: Path) -> list[str]:
+    """Segunda llamada a Claude Code: sin herramientas, sin MCP y un solo turno."""
+    return [
+        str(ajustes.claude), "-p",
+        "--output-format", "json",
+        "--model", ajustes.modelo_reescritura,
+        "--system-prompt", REGLAS_NEGOCIO,
+        "--strict-mcp-config", "--mcp-config", str(ruta_mcp_vacia),
+        "--permission-mode", "dontAsk",
+        "--max-turns", "1",
+    ]
+
+
+def entrada_reescritura(peticion: str, tecnico: str, aprobacion: bool,
+                        correccion: set[str] | None = None) -> str:
+    """Texto que recibe la reescritura por la entrada estándar."""
+    partes = [
+        "PETICIÓN DEL USUARIO (solo contexto):", peticion.strip() or "(sin texto)", "",
+        "RESPUESTA TÉCNICA DEL AGENTE:", tecnico.strip(), "",
+    ]
+    if aprobacion:
+        partes.append("Después de esta respuesta, la interfaz pide al usuario que "
+                      "confirme un borrado.")
+    if correccion:
+        partes.append("En el intento anterior escribiste cifras que no están en la "
+                      f"respuesta técnica: {', '.join(sorted(correccion))}. Copia las "
+                      "cifras exactamente como aparecen o no las pongas.")
+    return "\n".join(partes)
+
+
+def reescribir_negocio(
+    ajustes: Ajustes, ruta_mcp_vacia: Path, peticion: str, tecnico: str, aprobacion: bool,
+    ejecutar: Any = subprocess.run,
+) -> dict[str, Any]:
+    """Versión para el modo negocio de una respuesta técnica del agente.
+
+    Se ejecuta en una carpeta temporal (sin el CLAUDE.md ni las skills del proyecto) y
+    sin herramientas. Si la reescritura trae cifras que no están en el texto técnico,
+    se repite una vez avisando de cuáles; si siguen sin cuadrar, se devuelve un error
+    y la interfaz no la usa (mejor un nombre técnico que una cifra equivocada).
+    """
+    if len(tecnico) > TAMANO_MAXIMO_REESCRITURA:
+        return {"error": "Respuesta demasiado larga para reescribirla."}
+    entorno = {k: v for k, v in os.environ.items()
+               if k not in ("ANTHROPIC_API_KEY", "DATAOPS_MCP_TOKEN")}
+    correccion: set[str] | None = None
+    with tempfile.TemporaryDirectory(prefix="dataops-negocio-") as carpeta:
+        for _ in range(2):
+            try:
+                proceso = ejecutar(
+                    comando_reescritura(ajustes, ruta_mcp_vacia), cwd=carpeta, env=entorno,
+                    input=entrada_reescritura(peticion, tecnico, aprobacion, correccion),
+                    capture_output=True, text=True, encoding="utf-8", errors="replace",
+                    timeout=TIEMPO_MAXIMO_REESCRITURA_S,
+                )
+                datos = json.loads(proceso.stdout or "{}")
+            except (subprocess.TimeoutExpired, json.JSONDecodeError, OSError) as error:
+                return {"error": f"No se ha podido preparar la versión de negocio: {error}"}
+            if not isinstance(datos, dict) or datos.get("is_error"):
+                return {"error": "No se ha podido preparar la versión de negocio."}
+            texto = str(datos.get("result") or "").strip()
+            if not texto:
+                return {"error": "No se ha podido preparar la versión de negocio."}
+            correccion = cifras_nuevas(tecnico, texto)
+            if not correccion:
+                return {"texto": texto}
+    return {"error": "La versión de negocio tenía cifras que no están en la respuesta "
+                     f"técnica ({', '.join(sorted(correccion or ()))}); se descarta."}
+
+
 # --------------------------------------------------- aprobación por la persona
 async def aplicar_destructivo(ajustes: Ajustes, plan_id: str, motivo: str) -> dict[str, Any]:
     """Llama a aplicar_plan_destructivo del servidor MCP en nombre de la persona."""
+    return await llamar_mcp(ajustes, "aplicar_plan_destructivo",
+                            {"plan_id": plan_id, "motivo": motivo})
+
+
+async def llamar_mcp(ajustes: Ajustes, herramienta: str, argumentos: dict[str, Any]
+                     ) -> dict[str, Any]:
+    """Llama a una herramienta del servidor MCP (con el token) y devuelve su resultado."""
     from mcp import ClientSession
     from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
 
@@ -262,8 +424,7 @@ async def aplicar_destructivo(ajustes: Ajustes, plan_id: str, motivo: str) -> di
         ClientSession(flujos[0], flujos[1]) as sesion,
     ):
         await sesion.initialize()
-        resultado = await sesion.call_tool(
-            "aplicar_plan_destructivo", {"plan_id": plan_id, "motivo": motivo})
+        resultado = await sesion.call_tool(herramienta, argumentos)
     texto = _texto_resultado([b.model_dump() for b in resultado.content])
     try:
         datos = json.loads(texto)
@@ -430,9 +591,13 @@ def crear_app(ajustes: Ajustes) -> Starlette:
     ruta_mcp.write_text(json.dumps(config_mcp(ajustes)), encoding="utf-8")
     ruta_mcp.chmod(0o600)  # contiene el token
 
-    def flujo(texto: str, sesion: str | None) -> StreamingResponse:
-        return StreamingResponse(ejecutar_agente(ajustes, ruta_mcp, texto, sesion),
-                                 media_type="application/x-ndjson")
+    ruta_mcp_vacia = dir_temporal / "sin-mcp.json"
+    ruta_mcp_vacia.write_text(json.dumps({"mcpServers": {}}), encoding="utf-8")
+
+    def flujo(texto: str, sesion: str | None, peticion: str) -> StreamingResponse:
+        return StreamingResponse(
+            ejecutar_agente(ajustes, ruta_mcp, texto, sesion, peticion, ruta_mcp_vacia),
+            media_type="application/x-ndjson")
 
     async def inicio(_: Request) -> Response:
         return FileResponse(DIR_WEB / "index.html")
@@ -450,7 +615,7 @@ def crear_app(ajustes: Ajustes) -> Starlette:
                      + ".\n\n" + (texto or "Échales un vistazo."))
         if not texto:
             return JSONResponse({"error": "Mensaje vacío."}, status_code=400)
-        return flujo(texto, datos.get("sesion") or None)
+        return flujo(texto, datos.get("sesion") or None, texto)
 
     async def aprobar(request: Request) -> Response:
         datos = await request.json()
@@ -467,7 +632,23 @@ def crear_app(ajustes: Ajustes) -> Starlette:
         else:
             texto = (f"[Interfaz] La persona ha DENEGADO el plan {plan_id}. No lo apliques "
                      "ni lo intentes de otra forma; pregúntale qué quiere hacer.")
-        return flujo(texto, sesion)
+        decision = ("El usuario ha confirmado la operación." if datos.get("aprobado")
+                    else "El usuario ha cancelado la operación.")
+        return flujo(texto, sesion, decision)
+
+    async def cuadros(_: Request) -> Response:
+        """Cuadros de mando para el menú de la cabecera (herramienta de lectura)."""
+        try:
+            r = await llamar_mcp(ajustes, "ver_dashboards", {})
+        except Exception as error:  # servidor MCP caído o inaccesible
+            return JSONResponse({"error": f"No se puede conectar con el servidor MCP: "
+                                          f"{error}"}, status_code=502)
+        datos = r["resultado"]
+        if r["error"] or not isinstance(datos, dict) or not datos.get("ok"):
+            motivo = datos.get("error") if isinstance(datos, dict) else None
+            return JSONResponse({"error": motivo or "No se ha podido leer la lista."},
+                                status_code=502)
+        return JSONResponse({"dashboards": datos.get("dashboards", [])})
 
     async def ficheros(request: Request) -> Response:
         if request.method == "GET":
@@ -520,6 +701,7 @@ def crear_app(ajustes: Ajustes) -> Starlette:
             Route("/api/mensaje", mensaje, methods=["POST"]),
             Route("/api/aprobar", aprobar, methods=["POST"]),
             Route("/api/ficheros", ficheros, methods=["GET", "POST"]),
+            Route("/api/cuadros", cuadros, methods=["GET"]),
             Route("/api/conversaciones", conversaciones, methods=["GET", "POST"]),
             Route("/api/conversaciones/{ident}", conversacion, methods=["GET", "DELETE"]),
             Mount("/web", StaticFiles(directory=DIR_WEB), name="web"),

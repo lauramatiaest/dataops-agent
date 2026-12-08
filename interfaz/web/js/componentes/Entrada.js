@@ -3,14 +3,14 @@
 import { h, useRef } from "../../vendor/librerias.min.js";
 
 export default function Entrada({
-  texto, setTexto, adjuntos, alQuitar, alSubir, alEnviar, ocupado, limiteMb, aviso,
+  texto, setTexto, adjuntos, alQuitar, alSubir, alEnviar, ocupado, limiteMb, aviso, tecnico,
 }) {
   // Selector de ficheros del sistema, oculto: lo abre el botón +.
   const selector = useRef(null);
 
   const etiquetas = adjuntos.length > 0 && h("div", { className: "adjuntos" },
     adjuntos.map((ruta) => h("span", { key: ruta, className: "chip" },
-      ruta,
+      tecnico ? ruta : `📄 ${ruta.split("/").pop()}`,
       h("button", { title: "Quitar", "aria-label": `Quitar ${ruta}`, onClick: () => alQuitar(ruta) }, "×"),
     )));
 
@@ -38,7 +38,9 @@ export default function Entrada({
       }),
       h("textarea", {
         value: texto,
-        placeholder: "Escribe tu petición… (Intro para enviar, Mayús+Intro para salto de línea)",
+        placeholder: tecnico
+          ? "Escribe tu petición… (Intro para enviar, Mayús+Intro para salto de línea)"
+          : "Escribe lo que necesitas…",
         onChange: (e) => setTexto(e.target.value),
         onKeyDown: alPulsarTecla,
       }),

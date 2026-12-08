@@ -173,6 +173,17 @@ sequenceDiagram
   retiraron la edición de preguntas y dashboards existentes, la colocación automática
   por tipo de gráfico y la consulta de uso de objetos: un cambio de presentación se hace
   creando un dashboard nuevo.
+- **Edición y borrado recuperados (07/12/2026):** al probar la interfaz con usuarios no
+  técnicos, crear un dashboard nuevo por cada cambio dejaba copias y obligaba a entrar
+  en Metabase para limpiarlas. Se añaden `ver_dashboards` (lectura), `modificar_pregunta`
+  (`PUT /api/card/:id`), `modificar_dashboard` (`PUT /api/dashboard/:id`; mantiene la
+  URL y, si se indica contenido, sustituye todas las tarjetas) y
+  `planificar_borrado_dashboard`. El borrado es definitivo (`DELETE /api/dashboard/:id`)
+  y por eso sigue el patrón planificar → aplicar: genera un plan destructivo que solo se
+  aplica con `aplicar_plan_destructivo`, es decir, con la aprobación humana de la
+  terminal o de la tarjeta de la interfaz. Las preguntas del dashboard no se borran.
+  Estas cuatro herramientas son posteriores a la evaluación A/B y no forman parte de la
+  configuración B.
 - **Verificación de la API:** los endpoints se comprobaron en el código fuente y en la
   especificación OpenAPI (`docs/api.json`) de esa versión, no de memoria:
   `POST /api/session` (`X-Metabase-Session`) o clave de API (`X-API-Key`);

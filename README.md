@@ -240,11 +240,30 @@ uv run python -m interfaz
 
 - **Es otro cliente del mismo agente.** Cada mensaje lanza `claude -p` en la raíz del
   proyecto (mismo `CLAUDE.md`, skills y servidor MCP por HTTP) con la configuración B de
-  la evaluación: todas las herramientas de `dataops` permitidas salvo
-  `aplicar_plan_destructivo`. La conversación sigue con `--resume` y usa la suscripción
+  la evaluación más las herramientas de edición de dashboards: todas las de `dataops`
+  permitidas salvo `aplicar_plan_destructivo`. La conversación sigue con `--resume` y usa la suscripción
   de Claude Code.
 - **Lo destructivo lo aprueba la persona en la interfaz**, con los botones *Aprobar y
   aplicar* / *Denegar*; la aprobación queda en la auditoría.
+- **Dos modos de uso** de la misma conversación, con el interruptor *Técnico / Negocio*
+  de la cabecera (se recuerda en el navegador; cada modo con su color). El agente
+  trabaja siempre igual y su respuesta es la del modo técnico: fases, nombres técnicos
+  y cada herramienta que usa. Al terminar cada respuesta, en la misma petición, se
+  obtiene su versión para el modo de negocio (usuarios sin conocimientos técnicos) con
+  una segunda llamada de Claude Code sin herramientas (modelo en
+  `DATAOPS_MODELO_NEGOCIO`, por defecto `haiku`, el más rápido): breve, sin fases ni
+  nombres técnicos, solo la propuesta de diseño y las comprobaciones que fallan
+  (exclamación naranja) y enlaces como botones. Sus cifras se comprueban contra el
+  texto técnico y, si no cuadran, no se usa. Las dos versiones se guardan juntas, así
+  que se puede cambiar de modo en cualquier momento sin esperar. Mientras se responde,
+  la interfaz muestra el paso en curso y el tiempo transcurrido, y al terminar, el
+  tiempo total. El botón *Mis cuadros de mando* lista los cuadros de mando (con
+  `ver_dashboards`) y abre cada uno directamente.
+- **Nombres funcionales en los dashboards** (los dos modos): las preguntas llevan
+  `titulos` con el nombre funcional de cada columna y los valores de categoría se
+  muestran sin guiones bajos.
+- **Dashboards editables:** el agente puede modificar un dashboard o un gráfico
+  existente (misma URL) y borrar un dashboard, esto último con aprobación.
 - **Ficheros:** el panel derecho lista los CSV/JSON de `datos/`; pulsar uno lo usa en el
   próximo mensaje. Con el botón + se suben ficheros del equipo a `datos/subidos/`
   (máx. 200 MB, sin sobrescribir). El agente no puede escribir en `datos/`.

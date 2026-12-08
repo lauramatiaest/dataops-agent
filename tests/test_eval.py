@@ -139,7 +139,10 @@ def test_herramientas_b_son_todas_menos_la_destructiva() -> None:
 
     servidor = asyncio.run(listar())
     permitidas = {h.removeprefix("mcp__dataops__") for h in run_eval.HERRAMIENTAS_B}
-    assert permitidas == servidor - {"aplicar_plan_destructivo"}
+    # Las de edición de dashboards se añadieron después de la evaluación A/B.
+    posteriores = {"ver_dashboards", "modificar_dashboard", "modificar_pregunta",
+                   "planificar_borrado_dashboard"}
+    assert permitidas == servidor - {"aplicar_plan_destructivo"} - posteriores
 
 
 @pytest.mark.parametrize(

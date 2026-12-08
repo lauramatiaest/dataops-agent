@@ -17,7 +17,9 @@
       "mcp__dataops__planificar_borrado",
       "mcp__dataops__descartar_plan",
       "mcp__dataops__planificar_carga_transformada",
-      "mcp__dataops__estado_bi"
+      "mcp__dataops__estado_bi",
+      "mcp__dataops__ver_dashboards",
+      "mcp__dataops__planificar_borrado_dashboard"
     ],
     "ask": [
       "mcp__dataops__aplicar_plan_destructivo"

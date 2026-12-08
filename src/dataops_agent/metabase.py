@@ -29,8 +29,9 @@ Ajustes de visualización usados (``visualization_settings`` de una card):
 ``graph.dimensions``, ``graph.metrics``, ``graph.x_axis.title_text``,
 ``graph.y_axis.title_text``, ``stackable.stack_type``, ``graph.show_values``,
 ``pie.dimension``, ``pie.metric``, ``funnel.dimension``, ``funnel.metric``,
-``scalar.field``, ``progress.goal`` y ``column_settings`` (clave ``["name","col"]``
-con ``number_style``/``currency``, ``suffix`` o ``decimals``).
+``scalar.field``, ``progress.goal``, ``column_settings`` (clave ``["name","col"]``
+con ``number_style``/``currency``, ``suffix``, ``decimals`` o ``column_title``) y
+``series_settings`` (``{"col": {"title": ...}}``, nombre de cada serie en la leyenda).
 
 Las consultas se envían en el formato "nativo" clásico
 ``{"type": "native", "native": {"query": ...}, "database": id}``, que Metabase sigue
@@ -63,7 +64,24 @@ FORMATOS = ("moneda", "porcentaje", "entero", "decimal")
 TAMANOS = ("kpi", "tercio", "medio", "ancho")
 
 _CLAVES_AJUSTES = ("eje_x", "desglose", "series", "titulo_x", "titulo_y", "apilado",
-                   "mostrar_valores", "formatos", "objetivo")
+                   "mostrar_valores", "formatos", "objetivo", "titulos")
+# Sufijos habituales de las columnas de las vistas y cómo se leen en un título.
+_SUFIJOS_LEGIBLES = (("_eur", " (€)"), ("_pct", " (%)"))
+
+
+def titulo_legible(columna: str) -> str:
+    """Título por defecto de una columna: sin guiones bajos y con mayúscula inicial.
+
+    ``ingreso_eur`` → "Ingreso (€)"; ``ocupacion_pct`` → "Ocupacion (%)". Es solo el
+    último recurso: el agente debe dar el nombre funcional en ``titulos`` (con tildes).
+    """
+    sufijo = ""
+    for fin, legible in _SUFIJOS_LEGIBLES:
+        if columna.endswith(fin) and len(columna) > len(fin):
+            columna, sufijo = columna[: -len(fin)], legible
+            break
+    texto = " ".join(columna.replace("_", " ").split())
+    return (texto[:1].upper() + texto[1:] + sufijo) if texto else columna
 
 
 class ErrorBI(RuntimeError):
@@ -92,6 +110,10 @@ class Ajustes:
     * ``formatos``: ``{columna: moneda | porcentaje | entero | decimal}``. ``porcentaje``
       añade " %" y espera valores 0-100, como los que calculan las vistas del proyecto.
     * ``objetivo``: meta de un gráfico de ``progreso``.
+    * ``titulos``: ``{columna: "Nombre funcional"}`` que se muestra en ejes, leyendas,
+      cabeceras de tabla y tooltips en lugar del nombre técnico de la columna. Las
+      columnas citadas en los demás ajustes que no estén aquí reciben un título
+      automático (:func:`titulo_legible`).
     """
 
     eje_x: str | None = None
@@ -103,6 +125,7 @@ class Ajustes:
     mostrar_valores: bool = False
     formatos: tuple[tuple[str, str], ...] = ()
     objetivo: float | None = None
+    titulos: tuple[tuple[str, str], ...] = ()
 
     @classmethod
     def desde_dict(cls, datos: dict[str, Any] | None) -> Ajustes:
@@ -136,6 +159,12 @@ class Ajustes:
         for clave in ("apilado", "mostrar_valores"):
             if not isinstance(datos.get(clave, False), bool):
                 raise ValueError(f"'{clave}' debe ser true o false.")
+        titulos = datos.get("titulos") or {}
+        if not isinstance(titulos, dict) or not all(
+            isinstance(c, str) and c and isinstance(v, str) and v.strip()
+            for c, v in titulos.items()
+        ):
+            raise ValueError("'titulos' debe ser un objeto {columna: \"Nombre funcional\"}.")
         if datos.get("desglose") is not None and datos.get("eje_x") is None:
             raise ValueError("'desglose' necesita también 'eje_x'.")
         return cls(
@@ -148,6 +177,7 @@ class Ajustes:
             mostrar_valores=datos.get("mostrar_valores", False),
             formatos=tuple(sorted(formatos.items())),
             objetivo=None if objetivo is None else float(objetivo),
+            titulos=tuple(sorted((c, v.strip()) for c, v in titulos.items())),
         )
 
 
@@ -253,6 +283,9 @@ _DISPLAY = {
 _ANCHO_REJILLA = 24  # columnas de la rejilla de un dashboard de Metabase
 # (ancho, alto) en unidades de la rejilla para cada tamaño neutral.
 _TAMANOS = {"kpi": (6, 3), "tercio": (8, 6), "medio": (12, 6), "ancho": (24, 7)}
+# Traducciones inversas, para describir un dashboard existente con los nombres neutrales.
+_VISUALIZACION_POR_DISPLAY = {display: vis for vis, display in _DISPLAY.items()}
+_TAMANO_POR_ANCHO = {ancho: tamano for tamano, (ancho, _) in _TAMANOS.items()}
 _FORMATOS = {
     "moneda": {"number_style": "currency", "currency": "EUR", "currency_style": "symbol"},
     "porcentaje": {"suffix": " %"},
@@ -399,6 +432,123 @@ class MetabaseAdapter:
                            json={"dashcards": colocar(elementos), "width": "full"})
         return RefBI(dashboard_id, nombre, f"{self.publica}/dashboard/{dashboard_id}")
 
+    def listar_dashboards(self) -> list[dict[str, Any]]:
+        """Dashboards no archivados: id, nombre, descripción y URL."""
+        datos = self._peticion("GET", "/api/dashboard")
+        lista = datos.get("data", []) if isinstance(datos, dict) else datos
+        return [
+            {"id": d["id"], "nombre": d.get("name"), "descripcion": d.get("description"),
+             "url": f"{self.publica}/dashboard/{d['id']}"}
+            for d in lista if not d.get("archived")
+        ]
+
+    def leer_dashboard(self, dashboard_id: int) -> dict[str, Any]:
+        """Contenido de un dashboard en el mismo formato que ``elementos`` de crear.
+
+        Devuelve los elementos en orden de lectura (fila y columna) para que el agente
+        pueda modificarlos y pasarlos de nuevo a :meth:`modificar_dashboard`. De cada
+        pregunta incluye además su nombre, visualización y SQL (solo informativo).
+        """
+        datos = self._peticion("GET", f"/api/dashboard/{dashboard_id}")
+        tarjetas = sorted(datos.get("dashcards") or [],
+                          key=lambda t: (t.get("row", 0), t.get("col", 0)))
+        elementos: list[dict[str, Any]] = []
+        for t in tarjetas:
+            if t.get("card_id") is None:
+                ajustes = t.get("visualization_settings") or {}
+                tipo = (ajustes.get("virtual_card") or {}).get("display")
+                clave = "seccion" if tipo == "heading" else "texto"
+                elementos.append({clave: ajustes.get("text", "")})
+                continue
+            card = t.get("card") or {}
+            elementos.append({
+                "pregunta_id": t["card_id"],
+                "tamano": _TAMANO_POR_ANCHO.get(t.get("size_x"), "medio"),
+                "nombre": card.get("name"),
+                "visualizacion": _VISUALIZACION_POR_DISPLAY.get(card.get("display")),
+                "sql": ((card.get("dataset_query") or {}).get("native") or {}).get("query"),
+            })
+        return {
+            "id": dashboard_id, "nombre": datos.get("name"),
+            "descripcion": datos.get("description"),
+            "url": f"{self.publica}/dashboard/{dashboard_id}",
+            "elementos": elementos,
+        }
+
+    def modificar_dashboard(
+        self,
+        dashboard_id: int,
+        nombre: str | None = None,
+        descripcion: str | None = None,
+        elementos: list[Elemento] | None = None,
+    ) -> RefBI:
+        """Cambia nombre, descripción y/o contenido de un dashboard existente.
+
+        Mantiene el id y la URL. Si se indican ``elementos``, sustituyen a TODO el
+        contenido anterior (``PUT /api/dashboard/:id`` fija el conjunto completo de
+        tarjetas): para añadir, quitar o reordenar se pasa la lista completa.
+        """
+        if nombre is None and descripcion is None and elementos is None:
+            raise ValueError("Indica qué cambiar: nombre, descripcion o elementos.")
+        if elementos is not None and not elementos:
+            raise ValueError("Un dashboard no puede quedarse vacío; para quitarlo, "
+                             "usa planificar_borrado_dashboard.")
+        actual = self._peticion("GET", f"/api/dashboard/{dashboard_id}")
+        cuerpo: dict[str, Any] = {}
+        if nombre is not None:
+            cuerpo["name"] = nombre
+        if descripcion is not None:
+            cuerpo["description"] = descripcion
+        if elementos is not None:
+            cuerpo.update({"dashcards": colocar(elementos), "width": "full"})
+        self._peticion("PUT", f"/api/dashboard/{dashboard_id}", json=cuerpo)
+        nombre_final = nombre if nombre is not None else str(actual.get("name", ""))
+        return RefBI(dashboard_id, nombre_final, f"{self.publica}/dashboard/{dashboard_id}")
+
+    def borrar_dashboard(self, dashboard_id: int) -> None:
+        """Borra DEFINITIVAMENTE un dashboard (no pasa por la papelera de Metabase).
+
+        Las preguntas que contenía no se borran: siguen disponibles en Metabase. Solo
+        se llama al aplicar un plan destructivo aprobado por la persona.
+        """
+        self._peticion("DELETE", f"/api/dashboard/{dashboard_id}")
+
+    def modificar_pregunta(
+        self,
+        pregunta_id: int,
+        nombre: str | None = None,
+        sql: str | None = None,
+        visualizacion: str | None = None,
+        descripcion: str | None = None,
+        ajustes: Ajustes | None = None,
+    ) -> RefBI:
+        """Cambia una pregunta existente; los dashboards que la usan se actualizan solos.
+
+        Si cambia la visualización o los ajustes, se recalculan los ajustes de
+        presentación a partir de ``ajustes`` (los anteriores no se conservan).
+        """
+        if all(v is None for v in (nombre, sql, visualizacion, descripcion, ajustes)):
+            raise ValueError("Indica qué cambiar: nombre, sql, visualizacion, descripcion "
+                             "o ajustes.")
+        actual = self._peticion("GET", f"/api/card/{pregunta_id}")
+        nombre_final = nombre if nombre is not None else str(actual.get("name", ""))
+        cuerpo: dict[str, Any] = {}
+        if nombre is not None:
+            cuerpo["name"] = nombre
+        if descripcion is not None:
+            cuerpo["description"] = descripcion
+        if sql is not None:
+            cuerpo["dataset_query"] = self._consulta_nativa(sql)
+        if visualizacion is not None or ajustes is not None:
+            vis = visualizacion or _VISUALIZACION_POR_DISPLAY.get(actual.get("display"), "tabla")
+            # Pregunta valida la visualización y que 'progreso' lleve objetivo.
+            pregunta = Pregunta(nombre_final, sql or "", vis, None, ajustes or Ajustes())
+            cuerpo["display"] = _DISPLAY[pregunta.visualizacion]
+            cuerpo["visualization_settings"] = ajustes_visualizacion(pregunta.visualizacion,
+                                                                     pregunta.ajustes)
+        self._peticion("PUT", f"/api/card/{pregunta_id}", json=cuerpo)
+        return RefBI(pregunta_id, nombre_final, f"{self.publica}/question/{pregunta_id}")
+
     def configurar_regional(self, idioma: str = "es", separadores: str = ",.") -> None:
         """Idioma del sitio y separadores numéricos (",." = coma decimal y punto de miles).
 
@@ -477,10 +627,22 @@ def ajustes_visualizacion(visualizacion: str, ajustes: Ajustes) -> dict[str, Any
         vs["graph.show_values"] = True
     if ajustes.objetivo is not None:
         vs["progress.goal"] = ajustes.objetivo
-    if ajustes.formatos:
-        vs["column_settings"] = {
-            json.dumps(["name", columna], separators=(",", ":")): dict(_FORMATOS[formato])
-            for columna, formato in ajustes.formatos
+    # Nombre funcional de cada columna (ejes, leyenda, tabla y tooltip) y su formato.
+    titulos = dict(ajustes.titulos)
+    formatos = dict(ajustes.formatos)
+    columnas = [c for c in (ajustes.eje_x, ajustes.desglose, *ajustes.series,
+                            *formatos, *titulos) if c]
+    columna_settings: dict[str, Any] = {}
+    for columna in dict.fromkeys(columnas):  # sin repetidos, en orden
+        ajuste = dict(_FORMATOS[formatos[columna]]) if columna in formatos else {}
+        ajuste["column_title"] = titulos.get(columna) or titulo_legible(columna)
+        columna_settings[json.dumps(["name", columna], separators=(",", ":"))] = ajuste
+    if columna_settings:
+        vs["column_settings"] = columna_settings
+    # La leyenda de cada serie numérica usa su nombre de serie, no el de la columna.
+    if ajustes.series and visualizacion not in VISUALIZACIONES_KPI:
+        vs["series_settings"] = {
+            s: {"title": titulos.get(s) or titulo_legible(s)} for s in ajustes.series
         }
     return vs
 

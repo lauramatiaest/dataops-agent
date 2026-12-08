@@ -34,10 +34,10 @@ function Carpeta({ carpeta, ficheros, seleccionados, limiteMb, alAlternar }) {
   );
 }
 
-export default function PanelDatos({ datos, seleccionados, alAlternar, alRecargar }) {
+export default function PanelDatos({ datos, seleccionados, alAlternar, alRecargar, tecnico }) {
   return h("aside", { className: "panel panel-datos" },
     h("div", { className: "cabecera-panel" },
-      h("h2", null, "Datos disponibles"),
+      h("h2", null, tecnico ? "Datos disponibles" : "Tus datos"),
       h("button", {
         className: "icono", title: "Actualizar la lista", "aria-label": "Actualizar la lista",
         onClick: alRecargar,

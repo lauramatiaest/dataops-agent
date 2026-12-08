@@ -84,13 +84,36 @@ class MetabaseSimulado:
             card_id = 100 + len(self.cards)
             self.cards[card_id] = cuerpo
             return httpx.Response(200, json={"id": card_id, **cuerpo})
+        if ruta.startswith("/api/card/"):
+            card_id = int(ruta.rsplit("/", 1)[1])
+            if card_id not in self.cards:
+                return httpx.Response(404, text="Not found.")
+            if metodo == "PUT":
+                if extra := set(cuerpo) - CLAVES_CARD:
+                    return httpx.Response(400, json={"errors": {k: "clave no permitida" for k in extra}})
+                self.cards[card_id].update(cuerpo)
+            return httpx.Response(200, json={"id": card_id, **self.cards[card_id]})
         if ruta == "/api/dashboard" and metodo == "POST":
             dash_id = 1 + len(self.dashboards)
             self.dashboards[dash_id] = {"id": dash_id, "dashcards": [], **cuerpo}
             return httpx.Response(200, json=self.dashboards[dash_id])
         if ruta.startswith("/api/dashboard/"):
             dash_id = int(ruta.rsplit("/", 1)[1])
+            if dash_id not in self.dashboards:
+                return httpx.Response(404, text="Not found.")
+            if metodo == "GET":  # como Metabase: cada tarjeta incluye su pregunta en "card"
+                dash = self.dashboards[dash_id]
+                tarjetas = [{**t, "card": self.cards.get(t["card_id"])} for t in dash["dashcards"]]
+                return httpx.Response(200, json={**dash, "dashcards": tarjetas})
+            if metodo == "DELETE":
+                del self.dashboards[dash_id]
+                return httpx.Response(204)
             assert cuerpo.get("width", "full") in ("fixed", "full")
+            for clave in ("name", "description"):
+                if clave in cuerpo:
+                    self.dashboards[dash_id][clave] = cuerpo[clave]
+            if "dashcards" not in cuerpo:
+                return httpx.Response(200, json=self.dashboards[dash_id])
             for t in cuerpo["dashcards"]:
                 if extra := set(t) - CLAVES_DASHCARD:
                     return httpx.Response(400, json={"errors": list(extra)})
@@ -211,9 +234,9 @@ def test_ajustes_se_traducen_a_metabase(cfg_mb: Config, simulado: MetabaseSimula
     assert vs["graph.y_axis.title_text"] == "Euros"
     assert vs["stackable.stack_type"] == "stacked" and vs["graph.show_values"] is True
     # La clave de column_settings es el JSON compacto que usa Metabase:
-    assert vs["column_settings"] == {
-        '["name","importe"]': {"number_style": "currency", "currency": "EUR",
-                               "currency_style": "symbol"}
+    assert vs["column_settings"]['["name","importe"]'] == {
+        "number_style": "currency", "currency": "EUR", "currency_style": "symbol",
+        "column_title": "Importe",
     }
 
 
@@ -228,7 +251,8 @@ def test_ajustes_segun_visualizacion(
     mb = _adaptador(cfg_mb, simulado)
     ajustes = Ajustes.desde_dict({"eje_x": "categoria", "series": ["importe"]})
     mb.crear_pregunta(Pregunta("p", "SELECT 1", visualizacion, ajustes=ajustes))
-    assert simulado.cards[100]["visualization_settings"] == esperado
+    vs = simulado.cards[100]["visualization_settings"]
+    assert {k: v for k, v in vs.items() if k in esperado} == esperado
 
 
 def test_combinado_con_doble_eje_no_repite_el_titulo(
@@ -345,3 +369,117 @@ def test_ids_o_elementos_pero_no_ambos() -> None:
     assert elementos_dashboard(None, None) == []
 
 
+
+
+# ------------------------------------------------- edición y borrado de dashboards
+def _panel(mb: MetabaseAdapter) -> tuple[int, list[int]]:
+    ids = [mb.crear_pregunta(Pregunta(f"p{i}", f"SELECT {i}", "barras")).id for i in range(3)]
+    ref = mb.crear_dashboard("Ventas", [Elemento(seccion="Resumen"),
+                                        Elemento(pregunta_id=ids[0], tamano="kpi"),
+                                        Elemento(pregunta_id=ids[1], tamano="ancho")])
+    return ref.id, ids
+
+
+def test_leer_dashboard_en_formato_de_elementos(cfg_mb: Config, simulado: MetabaseSimulado) -> None:
+    mb = _adaptador(cfg_mb, simulado)
+    dash_id, ids = _panel(mb)
+    leido = mb.leer_dashboard(dash_id)
+    assert leido["url"] == f"http://mb.test/dashboard/{dash_id}"
+    assert [{k: e[k] for k in e if k in ("seccion", "pregunta_id", "tamano")}
+            for e in leido["elementos"]] == [
+        {"seccion": "Resumen"},
+        {"pregunta_id": ids[0], "tamano": "kpi"},
+        {"pregunta_id": ids[1], "tamano": "ancho"},
+    ]
+    assert leido["elementos"][1]["visualizacion"] == "barras"
+    assert leido["elementos"][1]["sql"] == "SELECT 0"
+    assert mb.listar_dashboards() == [{"id": dash_id, "nombre": "Ventas", "descripcion": None,
+                                       "url": f"http://mb.test/dashboard/{dash_id}"}]
+
+
+def test_modificar_dashboard_mantiene_la_url_y_sustituye_el_contenido(
+    cfg_mb: Config, simulado: MetabaseSimulado
+) -> None:
+    mb = _adaptador(cfg_mb, simulado)
+    dash_id, ids = _panel(mb)
+    # Solo el nombre: el contenido no se toca.
+    ref = mb.modificar_dashboard(dash_id, nombre="Ventas 2026")
+    assert ref.url == f"http://mb.test/dashboard/{dash_id}" and ref.nombre == "Ventas 2026"
+    assert len(simulado.dashboards[dash_id]["dashcards"]) == 3
+    # Contenido nuevo: quita la sección y la pregunta 0, añade la 2 y reordena.
+    mb.modificar_dashboard(dash_id, elementos=[Elemento(pregunta_id=ids[2]),
+                                               Elemento(pregunta_id=ids[1])])
+    assert [t["card_id"] for t in simulado.dashboards[dash_id]["dashcards"]] == [ids[2], ids[1]]
+    assert simulado.dashboards[dash_id]["name"] == "Ventas 2026"
+    with pytest.raises(ValueError, match="qué cambiar"):
+        mb.modificar_dashboard(dash_id)
+    with pytest.raises(ValueError, match="vacío"):
+        mb.modificar_dashboard(dash_id, elementos=[])
+    with pytest.raises(ErrorBI, match="404"):
+        mb.modificar_dashboard(999, nombre="x")
+
+
+def test_modificar_pregunta(cfg_mb: Config, simulado: MetabaseSimulado) -> None:
+    mb = _adaptador(cfg_mb, simulado)
+    pid = mb.crear_pregunta(Pregunta("Ventas", "SELECT 1", "barras")).id
+    # Solo el nombre: la visualización y el SQL no cambian.
+    mb.modificar_pregunta(pid, nombre="Ventas por mes")
+    assert simulado.cards[pid]["name"] == "Ventas por mes"
+    assert simulado.cards[pid]["display"] == "bar"
+    # SQL y visualización nuevos, con ajustes recalculados.
+    ref = mb.modificar_pregunta(pid, sql="SELECT 2", visualizacion="lineas",
+                                ajustes=Ajustes.desde_dict({"eje_x": "mes", "series": ["total"]}))
+    assert ref.url == f"http://mb.test/question/{pid}"
+    assert simulado.cards[pid]["display"] == "line"
+    assert simulado.cards[pid]["dataset_query"]["native"]["query"] == "SELECT 2"
+    assert simulado.cards[pid]["visualization_settings"]["graph.dimensions"] == ["mes"]
+    with pytest.raises(ValueError, match="objetivo"):
+        mb.modificar_pregunta(pid, visualizacion="progreso")
+    with pytest.raises(ValueError, match="qué cambiar"):
+        mb.modificar_pregunta(pid)
+
+
+def test_borrar_dashboard_conserva_las_preguntas(cfg_mb: Config, simulado: MetabaseSimulado) -> None:
+    mb = _adaptador(cfg_mb, simulado)
+    dash_id, ids = _panel(mb)
+    mb.borrar_dashboard(dash_id)
+    assert dash_id not in simulado.dashboards
+    assert set(ids) <= set(simulado.cards)
+    assert simulado.peticiones[-1].method == "DELETE"
+
+
+# ------------------------------------------------- nombres funcionales de las columnas
+def test_titulo_legible() -> None:
+    from dataops_agent.metabase import titulo_legible
+
+    assert titulo_legible("ingreso_eur") == "Ingreso (€)"
+    assert titulo_legible("ocupacion_pct") == "Ocupacion (%)"
+    assert titulo_legible("estancia_media_noches") == "Estancia media noches"
+    assert titulo_legible("mes") == "Mes"
+
+
+def test_titulos_funcionales_en_ejes_leyenda_y_tabla(
+    cfg_mb: Config, simulado: MetabaseSimulado
+) -> None:
+    mb = _adaptador(cfg_mb, simulado)
+    ajustes = Ajustes.desde_dict({
+        "eje_x": "mes", "series": ["ingreso_eur", "ocupacion_pct"],
+        "formatos": {"ingreso_eur": "moneda"},
+        "titulos": {"ingreso_eur": "Ingresos", "ocupacion_pct": "Ocupación"},
+    })
+    mb.crear_pregunta(Pregunta("p", "SELECT 1", "combinado", ajustes=ajustes))
+    vs = simulado.cards[100]["visualization_settings"]
+    columnas = vs["column_settings"]
+    assert columnas['["name","ingreso_eur"]']["column_title"] == "Ingresos"
+    assert columnas['["name","ingreso_eur"]']["currency"] == "EUR"  # conserva el formato
+    assert columnas['["name","ocupacion_pct"]'] == {"column_title": "Ocupación"}
+    assert columnas['["name","mes"]'] == {"column_title": "Mes"}  # título automático
+    assert vs["series_settings"] == {"ingreso_eur": {"title": "Ingresos"},
+                                     "ocupacion_pct": {"title": "Ocupación"}}
+    # En una tabla, titulos renombra cualquier columna (cabeceras).
+    tabla = Ajustes.desde_dict({"titulos": {"noches_vendidas": "Noches vendidas"}})
+    mb.crear_pregunta(Pregunta("t", "SELECT 1", "tabla", ajustes=tabla))
+    assert simulado.cards[101]["visualization_settings"] == {"column_settings": {
+        '["name","noches_vendidas"]': {"column_title": "Noches vendidas"}}}
+    with pytest.raises(ValueError, match="titulos"):
+        Ajustes.desde_dict({"titulos": {"mes": ""}})

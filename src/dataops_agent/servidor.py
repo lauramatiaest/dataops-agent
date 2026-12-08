@@ -14,7 +14,10 @@ Herramientas (agrupadas por riesgo):
 * Escritura: aplicar_plan (solo planes NO destructivos) y aplicar_plan_destructivo
   (Claude Code pide siempre aprobación humana por la regla "ask" de
   .claude/settings.json).
-* BI: estado_bi, sincronizar_bi, crear_pregunta, crear_dashboard.
+* BI: estado_bi, ver_dashboards (lectura), sincronizar_bi, crear_pregunta,
+  modificar_pregunta, crear_dashboard, modificar_dashboard y
+  planificar_borrado_dashboard (plan destructivo: se aplica con
+  aplicar_plan_destructivo, como un DROP).
 
 Arranque: ``dataops-mcp`` (o ``python -m dataops_agent.servidor``), transporte stdio.
 """
@@ -48,7 +51,7 @@ from dataops_agent.metabase import (
     elementos_dashboard,
 )
 from dataops_agent.perfilado import perfilar
-from dataops_agent.planes import AlmacenPlanes, ErrorPlan, TipoPaso
+from dataops_agent.planes import AlmacenPlanes, ErrorPlan, TipoPaso, plan_borrado_dashboard
 from dataops_agent.planificador import ColumnaDef, ErrorPlanificacion, Planificador
 from dataops_agent.seguridad import Modo, SQLRechazado, ValidadorSQL
 from dataops_agent.transformaciones import OrigenTransformado, Transformacion
@@ -67,6 +70,9 @@ _PLANIFICA = ToolAnnotations(read_only_hint=True, destructive_hint=False, open_w
 _ESCRIBE = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=False)
 _DESTRUYE = ToolAnnotations(read_only_hint=False, destructive_hint=True, open_world_hint=False)
 _BI = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=True)
+
+# Claves que ver_dashboards añade a cada pregunta solo para informar al agente.
+_INFORMATIVAS = {"nombre", "visualizacion", "sql"}
 
 # Errores esperables que se devuelven al agente como respuesta (no como fallo del servidor).
 _ERRORES_CONTROLADOS = (
@@ -100,7 +106,7 @@ class Servicio:
         self.validador = ValidadorSQL(cfg.esquema)
         self.almacen = AlmacenPlanes(timedelta(minutes=cfg.caducidad_plan_min))
         self.planificador = Planificador(cfg, self.gestor, self.validador, self.almacen)
-        self.aplicador = Aplicador(cfg, self.gestor, self.validador, self.almacen)
+        self.aplicador = Aplicador(cfg, self.gestor, self.validador, self.almacen, bi)
         self.auditoria = RegistroAuditoria(
             cfg.dir_auditoria / "auditoria.jsonl", cfg.actor, cfg.esquema,
             escritor_bd=self.gestor.escribir_auditoria,
@@ -427,9 +433,9 @@ def crear_servidor(cfg: Config, bi: MetabaseAdapter | None = None) -> MCPServer:
 
     @servidor.tool(annotations=_DESTRUYE)
     def aplicar_plan_destructivo(plan_id: str, motivo: str) -> dict[str, Any]:
-        """Aplica un plan DESTRUCTIVO (DROP/TRUNCATE/DELETE). Úsala SOLO si la persona lo
-        ha aprobado expresamente; Claude Code pedirá además su confirmación. Indica en
-        `motivo` qué ha pedido la persona."""
+        """Aplica un plan DESTRUCTIVO (DROP/TRUNCATE/DELETE o borrar un dashboard).
+        Úsala SOLO si la persona lo ha aprobado expresamente; Claude Code pedirá además
+        su confirmación. Indica en `motivo` qué ha pedido la persona."""
         return s.auditado(
             "aplicar_plan_destructivo", "APLICAR DESTRUCTIVO",
             lambda: s.aplicador.aplicar(plan_id, permitir_destructivo=True),
@@ -477,8 +483,10 @@ def crear_servidor(cfg: Config, bi: MetabaseAdapter | None = None) -> MCPServer:
         ajustes (opcional): eje_x (columna), desglose (segunda columna de categorías:
         una serie por valor, p. ej. canal), series (columnas numéricas), titulo_x,
         titulo_y, apilado (bool), mostrar_valores (bool), formatos ({columna: moneda |
-        porcentaje | entero | decimal}; porcentaje espera valores 0-100) y objetivo
-        (obligatorio en progreso)."""
+        porcentaje | entero | decimal}; porcentaje espera valores 0-100), objetivo
+        (obligatorio en progreso) y titulos ({columna: "Nombre funcional"}: lo que se
+        ve en ejes, leyenda y cabeceras en vez del nombre técnico; sin él, se quitan
+        los guiones bajos)."""
 
         def accion() -> dict[str, Any]:
             sql_final = sql_para_bi(sql)
@@ -501,13 +509,85 @@ def crear_servidor(cfg: Config, bi: MetabaseAdapter | None = None) -> MCPServer:
         {"pregunta_id": 12, "tamano": "kpi" | "tercio" | "medio" | "ancho"}.
         Las preguntas se colocan por filas (4 kpi, 3 tercios, 2 medios o 1 ancho) y cada
         sección o texto empieza fila nueva. Sin tamaño, una pregunta va a media anchura.
-        Para cambiar un dashboard, se crea de nuevo."""
+        Para cambiar uno que ya existe, usa modificar_dashboard."""
         return s.auditado(
             "crear_dashboard", "BI DASHBOARD",
             lambda: exigir_bi().crear_dashboard(
                 nombre, elementos_dashboard(pregunta_ids, elementos), descripcion
             ).como_dict(),
         )
+
+    @servidor.tool(annotations=_LECTURA)
+    def ver_dashboards(dashboard_id: int | None = None) -> dict[str, Any]:
+        """Sin `dashboard_id`, lista los dashboards (id, nombre, URL). Con él, devuelve su
+        contenido como `elementos` en orden de lectura (secciones, textos y preguntas con
+        su tamaño, nombre, visualización y SQL). Úsalo antes de modificar o borrar."""
+
+        def accion() -> dict[str, Any]:
+            if dashboard_id is None:
+                return {"dashboards": exigir_bi().listar_dashboards()}
+            return exigir_bi().leer_dashboard(dashboard_id)
+
+        return s.auditado("ver_dashboards", "BI LEER DASHBOARD", accion,
+                          detalle={"dashboard_id": dashboard_id})
+
+    @servidor.tool(annotations=_BI)
+    def modificar_dashboard(
+        dashboard_id: int, nombre: str | None = None, descripcion: str | None = None,
+        pregunta_ids: list[int] | None = None, elementos: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """Modifica un dashboard existente manteniendo su URL: nombre, descripción y/o
+        contenido. El contenido (`pregunta_ids` o `elementos`, con el mismo formato que
+        crear_dashboard) SUSTITUYE al anterior: para añadir, quitar o reordenar, lee el
+        dashboard con ver_dashboards y pasa la lista completa ya cambiada (solo las
+        claves seccion, texto, pregunta_id y tamano). Sin contenido, no lo toca."""
+
+        def accion() -> dict[str, Any]:
+            # Se admite la lista tal como la devuelve ver_dashboards: sus claves
+            # informativas (nombre, visualizacion y sql) se ignoran.
+            limpios = [{k: v for k, v in e.items() if k not in _INFORMATIVAS}
+                       if isinstance(e, dict) else e for e in elementos or []]
+            nuevos = (elementos_dashboard(pregunta_ids, limpios)
+                      if pregunta_ids or limpios else None)
+            return exigir_bi().modificar_dashboard(
+                dashboard_id, nombre, descripcion, nuevos).como_dict()
+
+        return s.auditado("modificar_dashboard", "BI MODIFICAR DASHBOARD", accion,
+                          detalle={"dashboard_id": dashboard_id})
+
+    @servidor.tool(annotations=_BI)
+    def modificar_pregunta(
+        pregunta_id: int, nombre: str | None = None, sql: str | None = None,
+        visualizacion: str | None = None, descripcion: str | None = None,
+        ajustes: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Modifica una pregunta existente (los dashboards que la usan se actualizan
+        solos). Solo cambia lo que se indique. `sql`, `visualizacion` y `ajustes` tienen
+        el mismo formato que en crear_pregunta; si cambias la visualización o los
+        ajustes, pasa todos los ajustes que quieras conservar (se recalculan)."""
+
+        def accion() -> dict[str, Any]:
+            sql_final = sql_para_bi(sql) if sql is not None else None
+            ref = exigir_bi().modificar_pregunta(
+                pregunta_id, nombre, sql_final, visualizacion, descripcion,
+                Ajustes.desde_dict(ajustes) if ajustes is not None else None)
+            return {**ref.como_dict(), **({"sql": sql_final} if sql_final else {})}
+
+        return s.auditado("modificar_pregunta", "BI MODIFICAR PREGUNTA", accion, sql=sql,
+                          detalle={"pregunta_id": pregunta_id})
+
+    @servidor.tool(annotations=_PLANIFICA)
+    def planificar_borrado_dashboard(dashboard_id: int) -> dict[str, Any]:
+        """Plan DESTRUCTIVO para borrar definitivamente un dashboard (sus preguntas se
+        conservan). No borra nada: devuelve plan_id e impacto; se aplica con
+        aplicar_plan_destructivo y solo con la aprobación expresa de la persona."""
+
+        def accion() -> dict[str, Any]:
+            plan = plan_borrado_dashboard(exigir_bi().leer_dashboard(dashboard_id))
+            return s.almacen.guardar(plan).como_dict()
+
+        return s.auditado("planificar_borrado_dashboard", "PLAN BORRAR DASHBOARD", accion,
+                          destructiva=True, detalle={"dashboard_id": dashboard_id})
 
     servidor.servicio = s  # type: ignore[attr-defined]  # acceso para tests
     return servidor

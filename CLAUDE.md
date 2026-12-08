@@ -41,7 +41,7 @@ las herramientas del servidor MCP `dataops`. Trabajas en el esquema del proyecto
 | Claves y relaciones | `modelado` | listar_esquema, comprobar_relacion, planificar_clave, planificar_relacion |
 | Vistas analíticas | `transformacion` | planificar_vista, consultar_solo_lectura |
 | Segmentación de clientes, ABC/Pareto, tendencias | `analitica-avanzada` | consultar_solo_lectura, planificar_vista |
-| Preguntas y dashboards | `reporting` | estado_bi, sincronizar_bi, crear_pregunta, crear_dashboard |
+| Preguntas y dashboards (crear, modificar y borrar) | `reporting` | estado_bi, sincronizar_bi, crear_pregunta, crear_dashboard, ver_dashboards, modificar_pregunta, modificar_dashboard, planificar_borrado_dashboard |
 | Comprobaciones | `validacion` | validar_carga, comprobar_relacion, consultar_solo_lectura |
 | Datos estropeados | `diagnostico-reparacion` | perfilar_fichero, planificar_carga_transformada, validar_carga |
 

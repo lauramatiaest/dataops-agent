@@ -10,6 +10,8 @@ Garantías al aplicar un plan:
 4. Todos los pasos van en UNA transacción: o se aplica todo, o nada.
 5. Las cargas se verifican dentro de la propia transacción (filas insertadas frente a
    filas del fichero) y el fichero no puede haber cambiado desde que se planificó.
+6. Los planes de BI (borrar un dashboard) siguen las mismas reglas 1 y 2, pero se
+   ejecutan en la herramienta de BI, fuera de la transacción de PostgreSQL.
 """
 
 from __future__ import annotations
@@ -44,6 +46,7 @@ class Aplicador:
     gestor: GestorConexiones
     validador: ValidadorSQL
     almacen: AlmacenPlanes
+    bi: Any = None  # MetabaseAdapter; solo lo necesitan los planes de BI
 
     def preparar(self, plan_id: str, permitir_destructivo: bool) -> Plan:
         """Comprueba que el plan se puede aplicar por esta vía, sin ejecutar nada."""
@@ -60,6 +63,8 @@ class Aplicador:
 
     def aplicar(self, plan_id: str, permitir_destructivo: bool = False) -> dict[str, Any]:
         plan = self.preparar(plan_id, permitir_destructivo)
+        if any(p.tipo is TipoPaso.BI for p in plan.pasos):
+            return self._aplicar_bi(plan)
         inicio = time.monotonic()
         verificaciones: list[dict[str, Any]] = []
         try:
@@ -81,6 +86,29 @@ class Aplicador:
             "sql": plan.sql_completo(),
             "destructivo": plan.destructivo,
             "verificaciones": verificaciones,
+            "duracion_ms": int((time.monotonic() - inicio) * 1000),
+        }
+
+    def _aplicar_bi(self, plan: Plan) -> dict[str, Any]:
+        """Ejecuta un plan de BI (borrado de dashboard) en la herramienta de BI."""
+        if self.bi is None:
+            raise RuntimeError("No hay herramienta de BI configurada.")
+        inicio = time.monotonic()
+        try:
+            for paso in plan.pasos:
+                if paso.tipo is not TipoPaso.BI or paso.dashboard_id is None:
+                    raise ErrorVerificacion("Un plan de BI solo admite pasos de BI.")
+                self.bi.borrar_dashboard(paso.dashboard_id)
+        except Exception:
+            self.almacen.marcar(plan.id, EstadoPlan.FALLIDO)
+            raise
+        self.almacen.marcar(plan.id, EstadoPlan.APLICADO)
+        return {
+            "plan_id": plan.id,
+            "estado": "aplicado",
+            "resumen": plan.resumen,
+            "destructivo": plan.destructivo,
+            "pasos": [p.descripcion for p in plan.pasos],
             "duracion_ms": int((time.monotonic() - inicio) * 1000),
         }
 

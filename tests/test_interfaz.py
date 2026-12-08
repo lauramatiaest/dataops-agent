@@ -29,12 +29,92 @@ DESTRUCTIVA = "mcp__dataops__aplicar_plan_destructivo"
 
 
 # ------------------------------------------------------------ unidades
-def test_herramientas_iguales_a_la_configuracion_b() -> None:
+EDICION_DASHBOARDS = ["ver_dashboards", "modificar_dashboard", "modificar_pregunta",
+                      "planificar_borrado_dashboard"]
+
+
+def test_herramientas_configuracion_b_mas_edicion_de_dashboards() -> None:
     pytest.importorskip("psycopg")
     from eval.run_eval import HERRAMIENTAS_B
 
-    assert interfaz.HERRAMIENTAS == HERRAMIENTAS_B
+    esperadas = HERRAMIENTAS_B + [f"mcp__dataops__{n}" for n in EDICION_DASHBOARDS]
+    assert esperadas == interfaz.HERRAMIENTAS
     assert DESTRUCTIVA not in interfaz.HERRAMIENTAS
+
+
+def test_interfaz_permite_todas_las_herramientas_menos_la_destructiva() -> None:
+    pytest.importorskip("psycopg")
+    import asyncio
+
+    from mcp import Client
+
+    from dataops_agent.config import Config
+    from dataops_agent.servidor import crear_servidor
+
+    async def listar() -> set[str]:
+        async with Client(crear_servidor(Config())) as cliente:
+            return {t.name for t in (await cliente.list_tools()).tools}
+
+    permitidas = {h.removeprefix("mcp__dataops__") for h in interfaz.HERRAMIENTAS}
+    assert permitidas == asyncio.run(listar()) - {"aplicar_plan_destructivo"}
+
+
+def test_el_agente_trabaja_siempre_en_modo_tecnico(tmp_path: Path) -> None:
+    ajustes = interfaz.Ajustes(tmp_path)
+    ajustes.claude = "claude"
+    cmd = interfaz.comando(ajustes, tmp_path / "mcp.json", None)
+    assert cmd[cmd.index("--append-system-prompt") + 1] == interfaz.AVISO_INTERFAZ
+
+
+# ------------------------------------------------- versión de negocio (reescritura)
+def test_cifras_nuevas() -> None:
+    tecnico = "Ingresos: 680.879,01 € y ocupación del 51,95 % (23 noches fuera)."
+    assert interfaz.cifras_nuevas(tecnico, "Ingresos de 680.879,01 €; 23 noches.") == set()
+    assert interfaz.cifras_nuevas(tecnico, "Unos 680.879 € y un 52 %.") == {"680.879", "52"}
+
+
+def test_comando_reescritura_sin_herramientas(tmp_path: Path) -> None:
+    ajustes = interfaz.Ajustes(tmp_path)
+    ajustes.claude = "claude"
+    cmd = interfaz.comando_reescritura(ajustes, tmp_path / "sin-mcp.json")
+    assert cmd[:2] == ["claude", "-p"]
+    assert cmd[cmd.index("--system-prompt") + 1] == interfaz.REGLAS_NEGOCIO
+    assert cmd[cmd.index("--mcp-config") + 1] == str(tmp_path / "sin-mcp.json")
+    assert "--strict-mcp-config" in cmd and cmd[cmd.index("--max-turns") + 1] == "1"
+    assert "--allowedTools" not in cmd and "--resume" not in cmd
+
+
+def _ejecutar_falso(respuestas: list[dict[str, Any]], llamadas: list[dict[str, Any]]):
+    def ejecutar(cmd: list[str], **kwargs: Any) -> Any:
+        llamadas.append({"cmd": cmd, **kwargs})
+        return type("Proceso", (), {"stdout": json.dumps(respuestas.pop(0))})()
+    return ejecutar
+
+
+def test_reescribir_negocio_comprueba_las_cifras(tmp_path: Path) -> None:
+    ajustes = interfaz.Ajustes(tmp_path)
+    ajustes.claude = "claude"
+    tecnico = "**Fase 3/5 · Diseño.** `v_ingresos`: 680.879,01 €."
+    # Primer intento con una cifra que no está en el texto técnico: se repite avisando.
+    llamadas: list[dict[str, Any]] = []
+    ejecutar = _ejecutar_falso([{"result": "Unos 681.000 €."},
+                                {"result": "Te propongo: 680.879,01 €."}], llamadas)
+    r = interfaz.reescribir_negocio(ajustes, tmp_path / "m.json", "hazlo", tecnico, True,
+                                    ejecutar=ejecutar)
+    assert r == {"texto": "Te propongo: 680.879,01 €."}
+    assert len(llamadas) == 2
+    assert "681.000" in llamadas[1]["input"] and "confirme un borrado" in llamadas[1]["input"]
+    # Se ejecuta fuera del proyecto (sin CLAUDE.md ni skills) y sin el token del MCP.
+    assert Path(llamadas[0]["cwd"]) != tmp_path and "DATAOPS_MCP_TOKEN" not in llamadas[0]["env"]
+    # Si sigue sin cuadrar, se descarta.
+    ejecutar = _ejecutar_falso([{"result": "Unos 681.000 €."}, {"result": "Casi 700.000 €."}], [])
+    r = interfaz.reescribir_negocio(ajustes, tmp_path / "m.json", "", tecnico, False,
+                                    ejecutar=ejecutar)
+    assert "error" in r and "texto" not in r
+    # Un error de Claude Code no se toma por una reescritura.
+    ejecutar = _ejecutar_falso([{"is_error": True, "result": "fallo"}], [])
+    assert "error" in interfaz.reescribir_negocio(ajustes, tmp_path / "m.json", "", tecnico,
+                                                  False, ejecutar=ejecutar)
 
 
 def test_comando_no_permite_lo_destructivo_y_continua_la_sesion(tmp_path: Path) -> None:
@@ -112,6 +192,10 @@ sys.stdin.reconfigure(encoding="utf-8"); sys.stdout.reconfigure(encoding="utf-8"
 texto = sys.stdin.read()
 with open(sys.argv[0] + ".llamadas", "a", encoding="utf-8") as f:
     f.write(json.dumps({"argv": sys.argv[1:], "texto": texto}) + "\\n")
+if sys.argv[sys.argv.index("--output-format") + 1] == "json":  # reescritura de negocio
+    print(json.dumps({"type": "result", "is_error": False,
+                      "result": "Te propongo este diseño para el cuadro de mando."}))
+    sys.exit(0)
 def emitir(evento):
     print(json.dumps(evento, ensure_ascii=False), flush=True)
 emitir({"type": "system", "subtype": "init", "session_id": "ses-1"})
@@ -168,6 +252,11 @@ def entorno(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         aplicados.append({"plan_id": plan_id, "motivo": motivo})
         return {"ok": True, "plan_id": plan_id, "aplicado": True}
 
+    @mcp.tool()
+    def ver_dashboards() -> dict[str, Any]:
+        return {"ok": True, "dashboards": [
+            {"id": 7, "nombre": "Hotel · Ocupación", "url": "http://mb.test/dashboard/7"}]}
+
     puerto_mcp, puerto = _puerto_libre(), _puerto_libre()
     servidor_mcp = _arrancar(aplicacion(mcp, TOKEN), puerto_mcp)
     claude = _claude_simulado(tmp_path)
@@ -214,12 +303,15 @@ def test_conversacion_con_adjunto_y_aprobacion(entorno: dict[str, Any]) -> None:
     assert estado == 200
     assert eventos[0] == {"tipo": "sesion", "sesion": "ses-1"}
     assert "subidos/notas.csv" in eventos[1]["texto"] and "Perfílalo" in eventos[1]["texto"]
-    assert eventos[-1]["tipo"] == "fin" and eventos[-1]["aprobaciones"] == []
+    # Tras el fin del agente llega, en el mismo flujo, la versión de negocio.
+    assert eventos[-2]["tipo"] == "fin" and eventos[-2]["aprobaciones"] == []
+    assert eventos[-1] == {"tipo": "negocio",
+                           "texto": "Te propongo este diseño para el cuadro de mando."}
 
     # 3. Petición destructiva: Claude Code la deniega y la interfaz pide aprobación.
     _, cuerpo = _post(f"{url}/api/mensaje", json.dumps(
         {"texto": "borra la tabla pruebas, lo confirmo", "sesion": "ses-1"}).encode())
-    fin = _eventos(cuerpo)[-1]
+    fin = _eventos(cuerpo)[-2]
     assert fin["aprobaciones"] == [{"plan_id": "plan_abc",
                                     "motivo": "La persona pidió borrar pruebas"}]
     assert entorno["aplicados"] == []  # nada se aplica sin la persona
@@ -238,12 +330,28 @@ def test_conversacion_con_adjunto_y_aprobacion(entorno: dict[str, Any]) -> None:
         {"sesion": "ses-1", "plan_id": "plan_xyz", "aprobado": False}).encode())
     assert len(entorno["aplicados"]) == 1
 
-    llamadas = [json.loads(x) for x in entorno["llamadas"].read_text(encoding="utf-8").splitlines()]
+    # Cada respuesta del agente va seguida de su reescritura para el modo negocio: una
+    # segunda llamada sin herramientas que recibe la petición y el texto técnico.
+    todas = [json.loads(x) for x in entorno["llamadas"].read_text(encoding="utf-8").splitlines()]
+    reescrituras = [ll for ll in todas if "--system-prompt" in ll["argv"]]
+    assert len(reescrituras) == 4
+    assert "Perfílalo" in reescrituras[0]["texto"] and "Recibido:" in reescrituras[0]["texto"]
+    assert "confirme un borrado" in reescrituras[1]["texto"]
+    assert "El usuario ha confirmado la operación." in reescrituras[2]["texto"]
+    assert all("--allowedTools" not in ll["argv"] for ll in reescrituras)
+    llamadas = [ll for ll in todas if ll not in reescrituras]
     assert len(llamadas) == 4
     assert "--resume" not in llamadas[0]["argv"]
     assert all(ll["argv"][-2:] == ["--resume", "ses-1"] for ll in llamadas[1:])
     assert all(DESTRUCTIVA not in ll["argv"] for ll in llamadas)
     assert "DENEGADO el plan plan_xyz" in llamadas[3]["texto"]
+
+
+def test_menu_de_cuadros_de_mando(entorno: dict[str, Any]) -> None:
+    """La lista del menú «Mis cuadros de mando» sale de ver_dashboards del servidor MCP."""
+    with urllib.request.urlopen(f"{entorno['url']}/api/cuadros", timeout=30) as r:
+        assert json.loads(r.read()) == {"dashboards": [
+            {"id": 7, "nombre": "Hotel · Ocupación", "url": "http://mb.test/dashboard/7"}]}
 
 
 def test_rechaza_peticiones_de_otras_webs(entorno: dict[str, Any]) -> None:

@@ -43,6 +43,10 @@ export async function decidirAprobacion({ sesion, plan_id, motivo, aprobado }, a
   await leerFlujo(r, alEvento);
 }
 
+// --- Cuadros de mando (para el menú de la cabecera)
+// Devuelve { dashboards: [{ id, nombre, descripcion, url }] }
+export const listarCuadros = () => fetch("/api/cuadros").then(json);
+
 // --- Conversaciones guardadas
 export const listarConversaciones = () => fetch("/api/conversaciones").then(json);
 

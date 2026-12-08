@@ -32,6 +32,7 @@ class TipoPlan(StrEnum):
     RELACION = "relacion"
     VISTA = "vista"
     BORRADO = "borrado"
+    BORRADO_DASHBOARD = "borrado_dashboard"
 
 
 class EstadoPlan(StrEnum):
@@ -44,6 +45,7 @@ class EstadoPlan(StrEnum):
 class TipoPaso(StrEnum):
     SQL = "sql"  # sentencia SQL que se valida y ejecuta tal cual
     CARGA = "carga"  # COPY de un fichero a una tabla (lo construye el servidor)
+    BI = "bi"  # operación en la herramienta de BI (hoy: borrar un dashboard)
 
 
 @dataclass(frozen=True)
@@ -62,6 +64,8 @@ class Paso:
     huella_fichero: str | None = None
     # Reparación declarativa aplicada al leer el fichero (el fichero no se modifica).
     transformacion: Transformacion | None = None
+    # Solo para pasos de BI: dashboard al que se aplica la operación.
+    dashboard_id: int | None = None
 
 
 @dataclass
@@ -95,7 +99,8 @@ class Plan:
         return self.estado is EstadoPlan.PENDIENTE and not self.bloqueos
 
     def sql_completo(self) -> str:
-        return "\n".join(f"{p.sql};" for p in self.pasos)
+        # Los pasos de BI no son SQL: se describen en "pasos", no aquí.
+        return "\n".join(f"{p.sql};" for p in self.pasos if p.tipo is not TipoPaso.BI)
 
     def como_dict(self) -> dict[str, Any]:
         """Representación que devuelve la herramienta MCP al agente."""
@@ -122,6 +127,29 @@ class Plan:
                 else "No aplicable: resuelve los bloqueos y vuelve a planificar."
             ),
         }
+
+
+def plan_borrado_dashboard(dashboard: dict[str, Any]) -> Plan:
+    """Plan DESTRUCTIVO para borrar definitivamente un dashboard de la herramienta de BI.
+
+    ``dashboard`` es lo que devuelve ``MetabaseAdapter.leer_dashboard``. Se aplica con
+    ``aplicar_plan_destructivo``, igual que un DROP, para que la persona lo apruebe.
+    """
+    preguntas = [e for e in dashboard["elementos"] if "pregunta_id" in e]
+    nombre = dashboard.get("nombre") or f"#{dashboard['id']}"
+    return Plan(
+        tipo=TipoPlan.BORRADO_DASHBOARD,
+        resumen=f"DESTRUCTIVO: borrar definitivamente el dashboard «{nombre}»",
+        pasos=[Paso(TipoPaso.BI, f"Borrar el dashboard {dashboard['id']} («{nombre}») de "
+                                 "la herramienta de BI", "", dashboard_id=dashboard["id"])],
+        impacto={
+            "dashboard": {"id": dashboard["id"], "nombre": nombre, "url": dashboard.get("url")},
+            "preguntas_en_el_dashboard": len(preguntas),
+            "nota": "Las preguntas no se borran: siguen en la herramienta de BI. "
+                    "El borrado es definitivo (no pasa por la papelera).",
+        },
+        destructivo=True,
+    )
 
 
 class ErrorPlan(ValueError):

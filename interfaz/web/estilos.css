@@ -1,16 +1,24 @@
-/* Interfaz web del DataOps Agent: tres columnas (conversaciones | chat | datos). */
+/* Interfaz web del DataOps Agent: tres columnas (conversaciones | chat | datos).
+   Dos modos (clase .modo-tecnico o .modo-negocio en .app), cada uno con su color:
+   el técnico en azul y más compacto; el de negocio en violeta y rosa, más amplio.
+   Los colores de cada modo se fijan con variables al final del fichero. */
 
 :root {
-  --fondo: #f6f7f9;
+  --fondo: #f4f5fb;
   --tarjeta: #ffffff;
-  --borde: #dde1e6;
-  --texto: #1f2328;
-  --suave: #656d76;
-  --acento: #1f6feb;
-  --acento-suave: #ddf4ff;
-  --ok: #1a7f37;
-  --error: #cf222e;
-  --aviso: #9a6700;
+  --borde: #e2e4f0;
+  --texto: #1d2033;
+  --suave: #646a85;
+  --acento: #2563eb;          /* azul (modo técnico; el de negocio lo cambia) */
+  --acento-2: #0ea5e9;        /* segundo color de los degradados */
+  --acento-suave: #e8f1ff;
+  --acento-texto: #1e3a8a;    /* texto sobre --acento-suave */
+  --ok: #15803d;
+  --error: #c62828;
+  --aviso: #ea7a0c;           /* naranja: comprobaciones que no han ido bien */
+  --aviso-suave: #fff4e6;
+  --radio: 12px;
+  --sombra: 0 1px 2px rgb(29 32 51 / 6%), 0 4px 14px rgb(29 32 51 / 6%);
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   color: var(--texto);
   background: var(--fondo);
@@ -21,42 +29,62 @@ body { margin: 0; }
 /* ---------------------------------------------------------------- distribución */
 .app {
   display: grid;
-  grid-template-columns: 250px minmax(0, 1fr) 280px;
+  grid-template-columns: 260px minmax(0, 1fr) 280px;
   height: 100vh;
 }
 .chat { display: flex; flex-direction: column; min-height: 0; background: var(--fondo); }
 
 /* ---------------------------------------------------------------- botones */
 button {
-  font: inherit; font-size: 14px; padding: 8px 12px; border-radius: 8px;
+  font: inherit; font-size: 14px; padding: 8px 12px; border-radius: 10px;
   border: 1px solid var(--borde); background: var(--tarjeta); color: var(--texto); cursor: pointer;
+  transition: background .15s, border-color .15s, transform .05s;
 }
+button:hover:not(:disabled) { border-color: #c9cce3; }
+button:active:not(:disabled) { transform: translateY(1px); }
 button:disabled { opacity: .5; cursor: default; }
-button.principal { background: var(--acento); border-color: var(--acento); color: #fff; }
-button.peligro { background: var(--error); border-color: var(--error); color: #fff; }
+/* Anillo de foco solo al navegar con el teclado, no al pulsar con el ratón. */
+button:focus { outline: none; }
+button:focus-visible { outline: 2px solid var(--acento); outline-offset: 2px; }
+button.principal {
+  background: linear-gradient(135deg, var(--acento), var(--acento-2));
+  /* Sin borde: con un borde transparente, el degradado se repite debajo de él y se
+     ve una línea del primer color en el lado derecho. */
+  border: none; padding: 9px 13px; color: #fff; font-weight: 600;
+}
+button.peligro { background: var(--error); border-color: var(--error); color: #fff; font-weight: 600; }
 button.ancho { width: 100%; }
 button.icono { border: none; background: none; padding: 2px 6px; font-size: 16px; color: var(--suave); }
-button.adjuntar { font-size: 22px; line-height: 1; width: 44px; height: 44px; padding: 0; }
+button.adjuntar { font-size: 22px; line-height: 1; width: 44px; height: 44px; padding: 0; color: var(--acento); }
+
+/* Enlace con aspecto de botón (cabecera y enlaces del modo negocio). */
+.enlace-boton {
+  display: inline-flex; align-items: center; gap: 6px; text-decoration: none;
+  font-size: 14px; font-weight: 600; color: var(--acento);
+  background: var(--acento-suave); border-radius: 999px; padding: 6px 14px;
+}
+.enlace-boton:hover { filter: brightness(.96); }
+.md a.enlace-boton::after { content: "↗"; font-weight: 400; }
 
 /* ---------------------------------------------------------------- paneles laterales */
 .panel {
-  background: var(--tarjeta); padding: 14px 12px; overflow-y: auto; min-height: 0;
+  background: var(--tarjeta); padding: 16px 12px; overflow-y: auto; min-height: 0;
 }
 .panel-conversaciones { border-right: 1px solid var(--borde); }
 .panel-datos { border-left: 1px solid var(--borde); }
-.panel h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--suave); margin: 16px 0 8px; }
+.panel h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--suave); margin: 18px 0 8px; }
 .panel ul { list-style: none; margin: 0; padding: 0; }
 .panel .vacio, .panel .ayuda { font-size: 13px; color: var(--suave); margin: 4px 0 10px; }
 .cabecera-panel { display: flex; align-items: center; justify-content: space-between; }
 .cabecera-panel h2 { margin-top: 0; }
 
 /* Conversaciones guardadas */
-.panel-conversaciones li { display: flex; align-items: stretch; border-radius: 8px; margin-bottom: 4px; }
+.panel-conversaciones li { display: flex; align-items: stretch; border-radius: 10px; margin-bottom: 4px; }
 .panel-conversaciones li:hover { background: var(--fondo); }
 .panel-conversaciones li.activa, .panel-conversaciones li.activa:hover { background: var(--acento-suave); }
 .panel-conversaciones .abrir {
   flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
-  border: none; background: none; text-align: left; padding: 6px 8px;
+  border: none; background: none; text-align: left; padding: 7px 9px;
 }
 .panel-conversaciones .titulo { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
 .panel-conversaciones .fecha { font-size: 12px; color: var(--suave); }
@@ -65,39 +93,107 @@ button.adjuntar { font-size: 22px; line-height: 1; width: 44px; height: 44px; pa
 
 /* Ficheros de datos */
 .carpeta { margin-bottom: 4px; }
-.carpeta summary { cursor: pointer; font-size: 14px; font-weight: 600; padding: 4px 2px; }
-.carpeta .n { font-weight: 400; color: var(--suave); font-size: 12px; }
+.carpeta summary { cursor: pointer; font-size: 14px; font-weight: 600; padding: 5px 2px; }
+.carpeta .n {
+  font-weight: 600; color: var(--acento); font-size: 11px; background: var(--acento-suave);
+  border-radius: 999px; padding: 1px 7px; margin-left: 4px;
+}
 .carpeta ul { margin: 2px 0 6px 12px; }
 .fichero {
   width: 100%; display: flex; justify-content: space-between; gap: 8px;
-  border: none; background: none; padding: 4px 8px; font-size: 13px; text-align: left;
+  border: none; background: none; padding: 5px 8px; font-size: 13px; text-align: left; border-radius: 8px;
 }
 .fichero:hover:not(:disabled) { background: var(--fondo); }
-.fichero.elegido { background: var(--acento-suave); color: #0a3069; }
+.fichero.elegido { background: var(--acento-suave); color: var(--acento-texto); font-weight: 600; }
 .fichero .nombre { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fichero .tamano { color: var(--suave); white-space: nowrap; font-size: 12px; }
+.fichero .tamano { color: var(--suave); white-space: nowrap; font-size: 12px; font-weight: 400; }
+
+/* ---------------------------------------------------------------- cabecera */
+header {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 12px 22px; background: var(--tarjeta); border-bottom: 1px solid var(--borde);
+}
+header .marca { display: flex; flex-direction: column; }
+header h1 {
+  font-size: 19px; margin: 0;
+  background: linear-gradient(135deg, var(--acento), var(--acento-2));
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+header .acciones { display: flex; align-items: center; gap: 12px; }
+
+/* Interruptor Técnico | No técnico */
+.interruptor {
+  display: inline-flex; background: var(--fondo); border: 1px solid var(--borde);
+  border-radius: 999px; padding: 3px;
+}
+.interruptor button {
+  border: none; background: none; border-radius: 999px; padding: 5px 14px; font-size: 13px; color: var(--suave);
+}
+.interruptor button.activo {
+  background: linear-gradient(135deg, var(--acento), var(--acento-2)); color: #fff; font-weight: 600;
+  box-shadow: var(--sombra);
+}
 
 /* ---------------------------------------------------------------- chat */
-header {
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 12px 20px; border-bottom: 1px solid var(--borde); background: var(--tarjeta);
+main { flex: 1; overflow-y: auto; padding: 22px; display: flex; flex-direction: column; gap: 16px; }
+
+.bienvenida { margin: auto; text-align: center; color: var(--suave); max-width: 560px; }
+.bienvenida .logo {
+  width: 56px; height: 56px; margin: 0 auto 10px; border-radius: 16px; display: grid; place-items: center;
+  font-size: 26px; color: #fff; background: linear-gradient(135deg, var(--acento), var(--acento-2));
+  box-shadow: var(--sombra);
 }
-header h1 { font-size: 18px; margin: 0; }
-header a { color: var(--acento); text-decoration: none; font-size: 14px; }
+.bienvenida h2 { color: var(--texto); margin: 6px 0; font-size: 22px; }
+.sugerencias { display: flex; flex-direction: column; gap: 8px; margin-top: 18px; }
+.sugerencia {
+  text-align: left; background: var(--tarjeta); box-shadow: var(--sombra); border-color: transparent;
+  padding: 11px 14px;
+}
+.sugerencia:hover:not(:disabled) { border-color: var(--acento); }
 
-main { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 14px; }
-.bienvenida { margin: auto; text-align: center; color: var(--suave); }
-
-.mensaje { border-radius: 10px; padding: 12px 14px; max-width: 85%; line-height: 1.45; }
-.mensaje.persona { align-self: flex-end; background: var(--acento); color: #fff; white-space: pre-wrap; }
-.mensaje.agente { align-self: flex-start; background: var(--tarjeta); border: 1px solid var(--borde); width: 90%; max-width: 90%; }
+.mensaje { border-radius: var(--radio); padding: 12px 15px; max-width: 85%; line-height: 1.5; }
+.mensaje.persona {
+  align-self: flex-end; color: #fff; white-space: pre-wrap; border-bottom-right-radius: 4px;
+  background: linear-gradient(135deg, var(--acento), var(--acento-2));
+}
+.mensaje.persona .chip { background: rgb(255 255 255 / 20%); color: #fff; }
+.fila-agente { display: flex; gap: 10px; align-items: flex-start; width: 92%; max-width: 92%; }
+.avatar {
+  flex: none; width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center;
+  color: #fff; font-size: 15px; background: linear-gradient(135deg, var(--acento), var(--acento-2));
+}
+.mensaje.agente {
+  flex: 1; min-width: 0; max-width: none; background: var(--tarjeta); box-shadow: var(--sombra);
+  border-top-left-radius: 4px;
+}
 .mensaje .pie, .pensando { font-size: 12px; color: var(--suave); margin-top: 8px; }
+.mensaje .pie { display: flex; justify-content: space-between; gap: 12px; }
+.mensaje .pie .tiempo { font-variant-numeric: tabular-nums; }
+
+/* «El agente está trabajando»: tres puntos animados en el modo negocio. */
+.pensando.amigable { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--acento); }
+.puntos { display: inline-flex; gap: 3px; }
+.puntos i { width: 6px; height: 6px; border-radius: 50%; background: var(--acento); animation: latido 1.2s infinite; }
+.puntos i:nth-child(2) { animation-delay: .2s; }
+.puntos i:nth-child(3) { animation-delay: .4s; }
+@keyframes latido { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
 
 .md table { border-collapse: collapse; margin: 8px 0; font-size: 14px; }
 .md th, .md td { border: 1px solid var(--borde); padding: 4px 8px; text-align: left; }
-.md pre { background: var(--fondo); padding: 8px; border-radius: 6px; overflow-x: auto; }
+.md th { background: var(--fondo); }
+.md pre { background: var(--fondo); padding: 8px; border-radius: 8px; overflow-x: auto; }
 .md code { font-size: 13px; }
 .md p { margin: 6px 0; }
+.md a { color: var(--acento); }
+
+/* Comprobación que no ha ido bien (marca [!] del modo negocio). */
+.alerta {
+  display: inline-grid; place-items: center; width: 20px; height: 20px; margin-right: 6px;
+  border-radius: 50%; background: var(--aviso); color: #fff; font-weight: 800; font-size: 13px;
+  vertical-align: -3px;
+}
+.md .con-alerta { background: var(--aviso-suave); border-left: 3px solid var(--aviso); border-radius: 6px; padding: 6px 10px; }
+.md li.con-alerta { list-style: none; margin: 4px 0 4px -18px; }
 
 .herramienta { font-size: 13px; margin: 4px 0; border-left: 3px solid var(--borde); padding-left: 8px; }
 .herramienta summary { cursor: pointer; color: var(--suave); font-family: ui-monospace, monospace; }
@@ -105,20 +201,73 @@ main { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: 
 .herramienta.error .icono { color: var(--error); }
 .herramienta pre { background: var(--fondo); padding: 6px; border-radius: 6px; max-height: 240px; overflow: auto; white-space: pre-wrap; }
 
-.aprobacion { border: 2px solid var(--aviso); background: #fff8c5; border-radius: 8px; padding: 10px 12px; margin: 8px 0; }
+.aprobacion {
+  border: 2px solid var(--aviso); background: var(--aviso-suave); border-radius: var(--radio);
+  padding: 12px 14px; margin: 8px 0;
+}
 .aprobacion .motivo { font-size: 14px; margin-top: 4px; }
-.aprobacion .botones { display: flex; gap: 8px; margin-top: 8px; }
+.aprobacion .botones { display: flex; gap: 8px; margin-top: 10px; }
 .aprobacion .decision { margin-top: 6px; font-weight: 600; }
 .aprobacion.aprobado, .aprobacion.denegado { border-color: var(--borde); background: var(--fondo); }
 
 .error { color: var(--error); font-size: 14px; margin: 4px 0; }
 
 /* ---------------------------------------------------------------- escritura */
-footer { border-top: 1px solid var(--borde); background: var(--tarjeta); padding: 10px 20px 8px; }
+footer { border-top: 1px solid var(--borde); background: var(--tarjeta); padding: 12px 22px 8px; }
 .entrada { display: flex; gap: 8px; align-items: flex-end; }
-textarea { flex: 1; min-height: 44px; max-height: 160px; resize: vertical; padding: 10px; font: inherit; border: 1px solid var(--borde); border-radius: 8px; }
+textarea {
+  flex: 1; min-height: 44px; max-height: 160px; resize: vertical; padding: 11px 12px; font: inherit;
+  border: 1px solid var(--borde); border-radius: var(--radio); background: var(--fondo);
+}
+textarea:focus { outline: 2px solid var(--acento-suave); border-color: var(--acento); background: var(--tarjeta); }
 .limite { font-size: 12px; color: var(--suave); margin-top: 6px; }
 
 .adjuntos { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
-.chip { font-size: 13px; background: var(--acento-suave); color: #0a3069; border-radius: 12px; padding: 2px 10px; display: inline-flex; gap: 4px; align-items: center; }
+.chip {
+  font-size: 13px; background: var(--acento-suave); color: var(--acento-texto); border-radius: 999px;
+  padding: 3px 11px; display: inline-flex; gap: 4px; align-items: center;
+}
 .chip button { border: none; background: none; padding: 0 2px; color: inherit; }
+
+/* ---------------------------------------------------------------- colores por modo */
+.modo-tecnico { --fondo: #f3f6fb; }
+.modo-negocio {
+  --acento: #7c3aed;          /* violeta */
+  --acento-2: #ec4899;        /* rosa */
+  --acento-suave: #f5edff;
+  --acento-texto: #5b21b6;
+  --fondo: #fbf7ff;
+}
+
+/* ---------------------------------------------------------------- modo negocio */
+.modo-negocio .mensaje { font-size: 15.5px; padding: 14px 18px; }
+.modo-negocio .mensaje.agente { border-radius: 18px; border-top-left-radius: 4px; }
+.modo-negocio .mensaje.persona { border-radius: 18px; border-bottom-right-radius: 4px; }
+.modo-negocio .limite { display: none; }
+.cronometro { color: var(--suave); font-variant-numeric: tabular-nums; }
+
+/* ---------------------------------------------------------------- menú de cuadros de mando */
+.menu-cuadros { position: relative; }
+.menu-cuadros > button.enlace-boton { border: none; cursor: pointer; }
+.fondo-menu { position: fixed; inset: 0; z-index: 9; }  /* clic fuera: cierra */
+.desplegable {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 10; width: 320px;
+  max-height: 60vh; overflow-y: auto; background: var(--tarjeta);
+  border: 1px solid var(--borde); border-radius: var(--radio); box-shadow: var(--sombra);
+  padding: 6px;
+}
+.desplegable ul { list-style: none; margin: 0; padding: 0; }
+.desplegable li a {
+  display: block; padding: 8px 10px; border-radius: 8px; color: var(--texto);
+  text-decoration: none; font-size: 14px;
+}
+.desplegable li a:hover { background: var(--acento-suave); color: var(--acento-texto); }
+.desplegable .vacio, .desplegable .error { padding: 8px 10px; margin: 0; font-size: 13px; }
+.desplegable .vacio { color: var(--suave); }
+.desplegable .pie-menu {
+  display: block; border-top: 1px solid var(--borde); margin-top: 4px; padding: 8px 10px 4px;
+  font-size: 13px; color: var(--acento); text-decoration: none;
+}
+/* Los enlaces-botón no dejan el contorno del navegador al volver de otra pestaña. */
+a.enlace-boton:focus { outline: none; }
+a.enlace-boton:focus-visible { outline: 2px solid var(--acento); outline-offset: 2px; }
