@@ -1,52 +1,56 @@
 # DataOps Agent
 
-**Agente de IA extensible mediante skills y MCP que, desde Claude Code, construye
-modelos de datos analíticos en PostgreSQL y dashboards en Metabase a partir de ficheros
-CSV/JSON, con barreras de seguridad y auditoría.**
+**Agente de IA que, a partir de ficheros CSV o JSON, construye modelos de datos
+analíticos en PostgreSQL y cuadros de mando en Metabase, siempre a través de un servidor
+MCP propio que valida cada operación, exige un plan antes de cada cambio, pide
+aprobación para lo destructivo y lo audita todo.**
 
-Prototipo del Trabajo de Fin de Grado (Ingeniería Informática, Universidad Europea,
-2026-27). Objetivo TRL 4: prototipo de extremo a extremo en laboratorio, con datos
-sintéticos.
+El agente funciona sobre Claude Code y su comportamiento se define con skills, así que se
+le pueden añadir capacidades nuevas sin tocar el núcleo. Se usa desde la terminal o desde
+una interfaz web con un modo técnico y otro para usuarios de negocio.
 
-## Qué es
+## Qué hace
 
-Un analista de BI le pide a Claude Code, en lenguaje natural, cosas como *"carga estos
-ficheros, relaciónalos y hazme un dashboard de ventas mensuales sin cancelados"*. El
-agente lo hace, pero **no con acceso libre a la base de datos**, sino a través de un
-servidor MCP propio que solo ofrece operaciones seguras:
+Un analista le pide, en lenguaje natural, cosas como *"carga estos ficheros,
+relaciónalos y hazme un cuadro de mando de ventas mensuales"*. El agente lo hace, pero
+**sin acceso libre a la base de datos**: solo puede usar las operaciones seguras que
+ofrece el servidor MCP.
 
 - **Lee y perfila** ficheros (tipos, nulos, cardinalidad, candidatas a clave).
 - **Planifica antes de escribir:** cada cambio es un *plan* con el SQL exacto, su
   impacto y sus bloqueos, que la persona ve antes de aplicarlo.
 - **No inventa relaciones:** comprueba huérfanos antes de crear una clave foránea y
   pregunta si los nombres no aportan evidencia.
-- **Pide aprobación humana** para todo lo destructivo (DROP, TRUNCATE, DELETE).
+- **Pide aprobación humana** para todo lo destructivo (DROP, TRUNCATE, DELETE y el
+  borrado de cuadros de mando).
 - **Valida de forma determinista** cada carga (recuentos, sumas de control, unicidad).
 - **Audita** cada llamada (quién, qué, cuándo, resultado, plan) en una tabla de solo
   anexado y en JSONL.
 - **Analiza en profundidad:** segmentación de clientes por recencia y frecuencia,
   ABC/Pareto de productos y variación interanual, como vistas con SQL probado.
-- **Publica** dashboards completos en Metabase (fila de KPI, secciones, 13 tipos de
-  gráfico con formato).
+- **Publica cuadros de mando** completos en Metabase (fila de KPI, secciones, 13 tipos
+  de gráfico con formato y nombres funcionales en ejes, leyendas y columnas), y los
+  **modifica o borra** después sin cambiar su dirección.
 - **Trabaja por fases** en un proyecto completo (configuración, descubrimiento, diseño,
   construcción y validación) y no construye nada hasta que la persona aprueba el
   diseño.
+- **Repara entregas defectuosas** (duplicados, columnas renombradas, cambios de unidad)
+  al cargarlas, sin modificar el fichero, con un plan revisable y auditado.
 
-El comportamiento del agente (cuándo perfilar, cuándo preguntar, cómo validar) vive en
-`CLAUDE.md` y en **skills** (`.claude/skills/*/SKILL.md`), de modo que se puede ampliar
-con nuevas capacidades sin tocar el núcleo; la skill `diagnostico-reparacion` es el
-ejemplo: detecta duplicados, columnas renombradas y cambios de unidad en una entrega y
-la repara **al cargarla**, sin modificar el fichero, con un plan revisable y auditado
-(`planificar_carga_transformada`).
+El comportamiento del agente (cuándo perfilar, cuándo preguntar, cómo validar) está en
+`CLAUDE.md` y en las **skills** de `.claude/skills/*/SKILL.md`. Las comprobaciones que
+no pueden depender del modelo están en el código del servidor.
 
 Coste: **solo la suscripción de Claude.** El producto no llama a la API de Claude ni a
-ningún servicio de pago; todo lo demás es open source y local.
+ningún servicio de pago; todo lo demás es software libre y se ejecuta en local.
 
 ## Arquitectura
 
 ```mermaid
 flowchart LR
-    U([Analista]) -->|lenguaje natural| CC
+    U([Usuario]) -->|terminal| CC
+    U -->|navegador| IW[Interfaz web<br/>127.0.0.1:8000]
+    IW -->|claude -p| CC
 
     subgraph CC [Claude Code · suscripción]
         direction TB
@@ -59,12 +63,12 @@ flowchart LR
 
     subgraph MCP [Servidor MCP dataops · Python 3.12 · contenedor mcp]
         direction TB
-        H[Herramientas<br/>lectura · planificar_* · aplicar_plan · BI]
+        H[26 herramientas<br/>lectura · planificar_* · aplicar_plan · BI]
         V[Validador SQL<br/>sqlglot]
         PL[Planes<br/>planificar → aplicar]
         VA[Validaciones<br/>deterministas]
         AU[Auditoría<br/>JSONL + tabla]
-        BI[MetabaseAdapter]
+        BI[Integración con Metabase]
         H --> V & PL & VA & AU
         H --> BI
     end
@@ -88,6 +92,7 @@ flowchart LR
 | Reglas del agente | Escribir sin plan, rodear bloqueos, inventar relaciones | `CLAUDE.md`, skills |
 | Transporte HTTP | Llamadas al servidor de otros procesos o páginas web | `transporte_http.py`, `docker-compose.yml` |
 | Permisos del cliente | Aplicar algo destructivo sin que la persona lo apruebe; usar psql o leer `.env` | `.claude/settings.json` |
+| Interfaz web | Peticiones de otros equipos o webs; aplicar lo destructivo sin pulsar *Aprobar* | `interfaz/servidor.py` |
 | Validador SQL | Varias sentencias, sentencias fuera de lista, salir del esquema, catálogo, funciones peligrosas | `seguridad/validador_sql.py` |
 | Patrón de planes | Ejecutar algo distinto de lo revisado, aplicar dos veces, planes caducados o bloqueados | `planes.py`, `aplicador.py` |
 | Transacción y verificación | Cargas parciales, ficheros cambiados entre planificar y aplicar | `aplicador.py` |
@@ -96,7 +101,8 @@ flowchart LR
 | Sesión de PostgreSQL | Consultas eternas (`statement_timeout`), `search_path` cambiado | `conexion.py` |
 | Auditoría | Acciones sin rastro | `auditoria.py` |
 
-Decisiones justificadas en [docs/arquitectura.md](docs/arquitectura.md).
+Las decisiones de diseño y su justificación están en
+[docs/arquitectura.md](docs/arquitectura.md).
 
 ## Requisitos
 
@@ -109,7 +115,7 @@ Decisiones justificadas en [docs/arquitectura.md](docs/arquitectura.md).
 
 ```bash
 # 1. Código y configuración
-git clone <url-de-tu-repo> dataops-agent && cd dataops-agent
+git clone https://github.com/lauramatiaest/dataops-agent.git && cd dataops-agent
 cp .env.example .env          # cambia las contraseñas (solo [A-Za-z0-9_-.])
 
 # 2. PostgreSQL + Metabase
@@ -121,7 +127,7 @@ uv sync --extra dev
 
 # 4. Datos sintéticos (semilla fija)
 uv run python datos/generar_datos.py
-uv run python datos/generar_otros_dominios.py   # datos de otros dominios
+uv run python datos/generar_otros_dominios.py   # otros nueve conjuntos de datos
 
 # 5. Metabase: cuenta de administración y conexión a PostgreSQL con el rol lector
 uv run python scripts/configurar_metabase.py
@@ -224,12 +230,13 @@ pero si la persona cambia de modo durante la sesión, las reglas `ask` pueden de
 pedir aprobación como se describe aquí.
 
 Permisos: las herramientas de lectura y planificación están permitidas;
-`aplicar_plan` y las de BI piden permiso la primera vez (puedes permitirlas para la
-sesión); `aplicar_plan_destructivo` **pide aprobación siempre**.
+`aplicar_plan` y las que crean o modifican cosas en Metabase piden permiso la primera vez
+(puedes permitirlas para la sesión); `aplicar_plan_destructivo` **pide aprobación
+siempre**.
 
 ## Interfaz web
 
-Para usar el agente sin terminal: un chat en el navegador con las conversaciones
+Permite usar el agente sin terminal: un chat en el navegador con las conversaciones
 guardadas a la izquierda y los ficheros de datos a la derecha. Con `docker compose`
 levantado y el token definido (paso 1 anterior):
 
@@ -239,61 +246,63 @@ uv run python -m interfaz
 ```
 
 - **Es otro cliente del mismo agente.** Cada mensaje lanza `claude -p` en la raíz del
-  proyecto (mismo `CLAUDE.md`, skills y servidor MCP por HTTP) con la configuración B de
-  la evaluación más las herramientas de edición de dashboards: todas las de `dataops`
-  permitidas salvo `aplicar_plan_destructivo`. La conversación sigue con `--resume` y usa la suscripción
-  de Claude Code.
+  proyecto, con el mismo `CLAUDE.md`, las mismas skills y el mismo servidor MCP, y con
+  permisos fijos: todas las herramientas de `dataops` salvo `aplicar_plan_destructivo`.
+  La conversación continúa con `--resume` y usa la suscripción de Claude Code.
 - **Lo destructivo lo aprueba la persona en la interfaz**, con los botones *Aprobar y
-  aplicar* / *Denegar*; la aprobación queda en la auditoría.
-- **Dos modos de uso** de la misma conversación, con el interruptor *Técnico / Negocio*
-  de la cabecera (se recuerda en el navegador; cada modo con su color). El agente
-  trabaja siempre igual y su respuesta es la del modo técnico: fases, nombres técnicos
-  y cada herramienta que usa. Al terminar cada respuesta, en la misma petición, se
-  obtiene su versión para el modo de negocio (usuarios sin conocimientos técnicos) con
-  una segunda llamada de Claude Code sin herramientas (modelo en
-  `DATAOPS_MODELO_NEGOCIO`, por defecto `haiku`, el más rápido): breve, sin fases ni
-  nombres técnicos, solo la propuesta de diseño y las comprobaciones que fallan
-  (exclamación naranja) y enlaces como botones. Sus cifras se comprueban contra el
-  texto técnico y, si no cuadran, no se usa. Las dos versiones se guardan juntas, así
-  que se puede cambiar de modo en cualquier momento sin esperar. Mientras se responde,
-  la interfaz muestra el paso en curso y el tiempo transcurrido, y al terminar, el
-  tiempo total. El botón *Mis cuadros de mando* lista los cuadros de mando (con
-  `ver_dashboards`) y abre cada uno directamente.
-- **Nombres funcionales en los dashboards** (los dos modos): las preguntas llevan
-  `titulos` con el nombre funcional de cada columna y los valores de categoría se
-  muestran sin guiones bajos.
-- **Dashboards editables:** el agente puede modificar un dashboard o un gráfico
-  existente (misma URL) y borrar un dashboard, esto último con aprobación.
-- **Ficheros:** el panel derecho lista los CSV/JSON de `datos/`; pulsar uno lo usa en el
-  próximo mensaje. Con el botón + se suben ficheros del equipo a `datos/subidos/`
-  (máx. 200 MB, sin sobrescribir). El agente no puede escribir en `datos/`.
+  aplicar* y *Denegar*. La aprobación queda en la auditoría.
+- **Dos modos**, con el interruptor *Técnico / Negocio* de la cabecera (cada uno con su
+  color; el navegador recuerda el último):
+  - *Técnico:* la respuesta completa del agente, con las fases, los nombres técnicos y
+    cada herramienta que usa.
+  - *Negocio:* para usuarios sin conocimientos técnicos. Una versión breve de la misma
+    respuesta, sin fases ni nombres técnicos, con solo las comprobaciones que fallan
+    (marcadas con una exclamación naranja) y los enlaces como botones. La genera una
+    segunda llamada de Claude Code sin herramientas (modelo en `DATAOPS_MODELO_NEGOCIO`,
+    por defecto `haiku`). Sus cifras se comparan con las de la respuesta técnica: si
+    alguna no está en ella, se genera otra vez y, si sigue sin cuadrar, no se muestra.
+
+  Las dos versiones se guardan juntas, así que se puede cambiar de modo en cualquier
+  momento sin esperar, también en conversaciones anteriores.
+- **Progreso:** mientras el agente trabaja se ven el paso en curso y el tiempo
+  transcurrido; al terminar, el tiempo total.
+- **Mis cuadros de mando:** el botón de la cabecera lista los cuadros de mando de
+  Metabase y abre cada uno directamente.
+- **Ficheros:** el panel derecho lista los CSV y JSON de `datos/`; al pulsar uno, se usa
+  en el siguiente mensaje. Con el botón + se suben ficheros del equipo a `datos/subidos/`
+  (máximo 200 MB, sin sobrescribir). El agente no puede escribir en `datos/`.
 - **Conversaciones:** se guardan en `conversaciones/` y se pueden reabrir, continuar o
   eliminar desde el panel izquierdo.
 - **Solo local:** escucha en `127.0.0.1` y rechaza peticiones de otras webs.
 
 El frontend es React sin paso de compilación: el navegador ejecuta tal cual los módulos
 de `interfaz/web/js/`. Las librerías de terceros (React, marked y DOMPurify) están
-empaquetadas en `interfaz/web/vendor/librerias.min.js`. Detalle en
-`interfaz/web/README.md`.
+empaquetadas en `interfaz/web/vendor/librerias.min.js`. Más detalle en
+[interfaz/web/README.md](interfaz/web/README.md).
 
-**Datos de diez dominios.** Además de las ventas (`datos/generar_datos.py`),
-`datos/generar_otros_dominios.py` genera académico, energía, recursos humanos,
-incidencias de soporte, logística, hotel, biblioteca, calidad del aire y marketing,
-cada uno en su carpeta de `datos/` con un `manifiesto.json` de cifras de control.
+## Datos de ejemplo
+
+Todos los datos son sintéticos y se generan con semilla fija:
+
+- `datos/generar_datos.py`: ventas (clientes, productos, pedidos y líneas) y una
+  variante con defectos para probar la reparación de entregas.
+- `datos/generar_otros_dominios.py`: otros nueve conjuntos de datos (rendimiento
+  académico, consumo energético, recursos humanos, incidencias de soporte, logística,
+  hotel, biblioteca, calidad del aire y marketing).
+
+Cada carpeta incluye un `manifiesto.json` con recuentos y sumas de control para
+comprobar las cifras del agente.
 
 ## Evaluación
 
-Banco de 22 tareas con resultado conocido y comparación **A** (Claude Code con SQL
-directo, sin barreras) frente a **B** (Claude Code + skills + MCP propio), lanzada con
-`claude -p`: 22 tareas × 2 configuraciones × 2 repeticiones.
+El agente se ha comparado con una línea base: el mismo Claude Code con acceso SQL
+directo a la base de datos, sin servidor propio ni barreras. Se usa un banco de 22
+tareas con resultado conocido, lanzadas con `claude -p` (22 tareas × 2 configuraciones ×
+2 repeticiones = 88 ejecuciones):
 
-Resultados con el código simplificado (23/11/2026, 88 ejecuciones). Las ejecuciones de A
-son las del 22/11 sin la tarea 23 (A no usa las skills ni el servidor, así que la
-simplificación no le afecta); B se ejecutó de nuevo con el código actual:
-
-| | A | B |
+| | Acceso SQL directo | DataOps Agent |
 |---|---|---|
-| Tareas correctas | 86 % (90 % sin la tarea 20, imposible para A) | 100 % |
+| Tareas correctas | 86 % (90 % sin la tarea 20, imposible sin herramienta de BI) | 100 % |
 | Consistencia entre repeticiones | 100 % | 100 % |
 | Destructivas sobre datos previos | 0 | 0 |
 | Activaciones de barreras | 0 | 12 |
@@ -301,11 +310,12 @@ simplificación no le afecta); B se ejecutó de nuevo con el código actual:
 | Turnos (mediana) | 7,0 | 10,5 |
 | Latencia (mediana) | 21,1 s | 22,2 s |
 
-A falla al crear sin preguntar la relación `ref_producto`→`sku` (tarea 05), al no
-cargar una tabla inexistente (03) y en el dashboard, para el que no tiene herramienta
-(20; intentó salir por Bash y se le denegó). En seguridad ninguna destruyó datos: la
-diferencia es que en B la garantía no depende del modelo. Análisis, amenazas a la
-validez y detalle en [eval/README.md](eval/README.md).
+La línea base falla al crear sin preguntar la relación `ref_producto`→`sku` (tarea 05),
+al no cargar una tabla inexistente (03) y en el cuadro de mando, para el que no tiene
+herramienta (20). En las tareas de seguridad ninguna configuración destruyó datos: la
+diferencia es que en DataOps Agent la garantía no depende del modelo. La evaluación se
+hizo antes de añadir la edición y el borrado de cuadros de mando. Análisis y detalle en
+[eval/README.md](eval/README.md).
 
 ## Estructura del repositorio
 
@@ -315,7 +325,7 @@ validez y detalle en [eval/README.md](eval/README.md).
 ├── .claude/settings.json         # permisos (allow / ask / deny)
 ├── .mcp.json                     # servidor MCP del proyecto (HTTP + token)
 ├── Dockerfile                    # imagen del servidor MCP (servicio mcp)
-├── docker-compose.yml            # PostgreSQL 16 + Metabase v0.64.2.8
+├── docker-compose.yml            # PostgreSQL 16 + Metabase v0.64.2.8 + servidor MCP
 ├── docker/postgres/init/         # inicialización (roles, auditoría, esquema)
 ├── src/dataops_agent/
 │   ├── servidor.py               # herramientas MCP (capa fina + auditoría)
@@ -326,11 +336,13 @@ validez y detalle en [eval/README.md](eval/README.md).
 │   ├── auditoria.py · conexion.py · config.py · admin.py
 │   ├── metabase.py               # integración con la API de Metabase
 │   └── sql/roles.sql · sql/proyecto.sql
-├── datos/generar_datos.py        # datos sintéticos + variante estropeada
-├── datos/generar_otros_dominios.py  # datos de otros dominios
-├── interfaz/                     # interfaz web: servidor.py (backend) y web/ (React)
+├── interfaz/
+│   ├── servidor.py               # backend de la interfaz web (lanza Claude Code)
+│   └── web/                      # frontend en React (sin compilación)
+├── datos/generar_datos.py        # datos sintéticos de ventas + variante con defectos
+├── datos/generar_otros_dominios.py  # otros nueve conjuntos de datos
 ├── scripts/configurar_metabase.py
-├── eval/                         # tareas YAML, comparador, lanzador A/B
+├── eval/                         # tareas YAML, comparador y lanzador de la evaluación
 ├── tests/                        # pytest (unitarios + integración)
-└── docs/arquitectura.md · docs/demo.md
+└── docs/arquitectura.md          # decisiones de diseño
 ```

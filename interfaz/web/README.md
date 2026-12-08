@@ -14,7 +14,7 @@ librerías de terceros, en `vendor/librerias.min.js`.
 | `index.html` | Página que carga `estilos.css` y el módulo `js/main.js`. |
 | `estilos.css` | Estilos: tres columnas (conversaciones, chat y datos) y colores de cada modo (técnico en azul, negocio en violeta). |
 | `js/main.js` | Punto de entrada: monta `App` en la página. |
-| `js/App.js` | Estado de la conversación, interruptor de modo (técnico / negocio), petición de la versión de negocio de cada respuesta y coordinación de los paneles. |
+| `js/App.js` | Estado de la conversación, interruptor de modo (técnico / negocio), recepción de la versión de negocio de cada respuesta y coordinación de los paneles. |
 | `js/api.js` | Llamadas al backend (`/api/...`), incluida la lectura en streaming de las respuestas. |
 | `js/markdown.js` | Convierte las respuestas del agente en HTML seguro (marked + DOMPurify); en el modo negocio, además, marca [!] en naranja y da texto a los enlaces. |
 | `js/componentes/Mensaje.js` | Un mensaje del chat: versión técnica (texto y herramientas) o de negocio, y tarjeta de aprobación. |

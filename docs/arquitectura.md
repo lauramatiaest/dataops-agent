@@ -263,7 +263,7 @@ sequenceDiagram
   sincronizar.
 - **Por qué se retiró:** no forma parte del objetivo central (construir el modelo y los
   dashboards con barreras) y añadía un módulo, tres herramientas y una skill que había
-  que mantener y justificar en el plazo del TFG. Queda como trabajo futuro.
+  que mantener y justificar dentro del alcance del proyecto. Queda como trabajo futuro.
 
 ### ADR-18. Capacidades analíticas en skills, no en el núcleo
 - **Decisión:** segmentación de clientes, ABC/Pareto y tendencias son plantillas SQL de la skill
