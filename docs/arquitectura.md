@@ -49,7 +49,7 @@ sequenceDiagram
     C-->>P: Enseña el plan
     C->>S: aplicar_plan(plan_id)  (Claude Code pide permiso)
     S->>S: plan pendiente, no caducado, huella intacta, revalidar SQL
-    S->>DB: (escritor) BEGIN; ALTER TABLE ... ADD CONSTRAINT ...; COMMIT
+    S->>DB: (escritor) BEGIN, ALTER TABLE ... ADD CONSTRAINT ..., COMMIT
     S->>S: auditoría (ok, plan_id, SQL)
     S-->>C: aplicado
 ```
